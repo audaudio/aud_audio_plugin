@@ -38,10 +38,10 @@ struct Tree {
     const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
     root = fs::temp_directory_path() / ("aud_plugin_bundle_" + std::to_string(stamp));
     fs::create_directories(root / "App" / "content" / "sfz");
-    fs::create_directories(root / "App" / "Audanika.plugin" / "Contents" / "Resources" / "own");
+    fs::create_directories(root / "App" / "Example.plugin" / "Contents" / "Resources" / "own");
     fs::create_directories(root / "Mac.app" / "Contents" / "Resources" / "sfz");
     fs::create_directories(root / "Mac.app" / "Contents" / "PlugIns" / "A.plugin");
-    std::ofstream(root / "App" / "Audanika.exe") << "MZ";
+    std::ofstream(root / "App" / "Example.exe") << "MZ";
   }
 
   ~Tree() {
@@ -121,8 +121,8 @@ int main() {
     test("names a file next to the bundle, e.g. the editor on Windows", [] {
       Tree tree;
       const std::string editor =
-          locate("containing-folder:Audanika.exe", tree.path("App/Audanika.plugin"));
-      expectEqual(editor, tree.path("App/Audanika.exe"));
+          locate("containing-folder:Example.exe", tree.path("App/Example.plugin"));
+      expectEqual(editor, tree.path("App/Example.exe"));
       expectEqual(isFile(editor), true);
       expectEqual(isDirectory(editor), false);
     });
@@ -135,7 +135,7 @@ int main() {
   group("contentDirectory", [] {
     test("finds the content in the folder that holds the bundle", [] {
       Tree tree;
-      const std::string bundle = tree.path("App/Audanika.plugin");
+      const std::string bundle = tree.path("App/Example.plugin");
       expectEqual(contentDirectory({"containing-folder:content/sfz"}, bundle),
                   tree.path("App/content/sfz"));
     });
@@ -147,13 +147,13 @@ int main() {
     });
     test("finds the content inside the bundle", [] {
       Tree tree;
-      const std::string bundle = tree.path("App/Audanika.plugin");
+      const std::string bundle = tree.path("App/Example.plugin");
       expectEqual(contentDirectory({"bundle:Contents/Resources/own"}, bundle),
-                  tree.path("App/Audanika.plugin/Contents/Resources/own"));
+                  tree.path("App/Example.plugin/Contents/Resources/own"));
     });
     test("takes the first location that exists", [] {
       Tree tree;
-      const std::string bundle = tree.path("App/Audanika.plugin");
+      const std::string bundle = tree.path("App/Example.plugin");
       expectEqual(contentDirectory({"containing-app:Contents/Resources/sfz",
                                     "containing-folder:missing",
                                     "containing-folder:content/sfz",
@@ -163,7 +163,7 @@ int main() {
     });
     test("is empty when no location exists", [] {
       Tree tree;
-      const std::string bundle = tree.path("App/Audanika.plugin");
+      const std::string bundle = tree.path("App/Example.plugin");
       expectEqual(contentDirectory({"containing-folder:missing", "unknown:content"}, bundle),
                   std::string());
     });

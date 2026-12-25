@@ -13,7 +13,7 @@ format, e.g. its identity, to `plugin.json` and reads them itself.
 {
   "schema": 1,
   // The name of the plugin.
-  "name": "Audanika",
+  "name": "Example Synth",
   // The node packages compiled into the plugin and registered with its
   // graph, in this order (scripts/plugin-build.js has a recipe for each);
   // the graph's own nodes are always there.
@@ -31,8 +31,8 @@ format, e.g. its identity, to `plugin.json` and reads them itself.
   //                            (macOS)
   //   bundle:<path>            inside the plugin's own bundle
   "content": [
-    "containing-app:Contents/Resources/content/sfz",
-    "app:com.audanika:Contents/Resources/content/sfz"
+    "containing-app:Contents/Resources/sounds",
+    "app:com.example.synth:Contents/Resources/sounds"
   ],
   // The voice budget of aud_dsp_sampler for the process; 0 lifts it.
   "voiceBudget": 0,
@@ -54,10 +54,10 @@ format, e.g. its identity, to `plugin.json` and reads them itself.
   ],
   // The editor the shell starts, as the shell finds it; null for the
   // host's generic view.
-  "editor": "Audanika Editor.app",
+  "editor": "Example Editor.app",
   // The app group of the app the plugin ships in, which a sandboxed editor
   // shares with the plugin.
-  "appGroup": "TEAMID.com.audanika",
+  "appGroup": "TEAMID.com.example.synth",
   // The editor's size in points when a host opens it, and the smallest the
   // host may make it.
   "editorSize": { "width": 1024, "height": 640,
@@ -71,11 +71,11 @@ format, e.g. its identity, to `plugin.json` and reads them itself.
 {
   "schema": 1,
   // The preset a new instance plays.
-  "default": "AUD007871_Welcome_Combi",
+  "default": "warm_piano",
   "presets": [
     {
-      "id": "AUD007871_Welcome_Combi",
-      "name": "Welcome Combi",
+      "id": "warm_piano",
+      "name": "Warm Piano",
       // A node preset (aud_node_preset.schema.json of aud_audio_core) per
       // node the preset sets, applied with aud_host_apply_preset; every
       // preset names the same nodes, so that a change replaces all of a
@@ -110,7 +110,7 @@ last (`AudShellSettings`), so that a project never holds a path of the
 machine it was saved on.
 
 ```json
-{ "schema": 1, "preset": "AUD007871_Welcome_Combi",
+{ "schema": 1, "preset": "warm_piano",
   "params": { "123456": 0.2 }, "controls": { "slider": 0.5 },
   "editor": "{...}" }
 ```
