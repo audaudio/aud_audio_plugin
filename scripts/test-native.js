@@ -57,6 +57,10 @@ const tests = [
   { file: 'aud_plugin_bundle_test.cpp', sources: bundleSources },
   { file: 'aud_plugin_midi_test.cpp', sources: [source('aud_plugin_midi.cpp')] },
   {
+    file: 'aud_plugin_editor_midi_test.cpp',
+    sources: [source('aud_plugin_editor_midi.cpp'), source('aud_plugin_midi.cpp')],
+  },
+  {
     file: 'aud_plugin_settings_test.cpp',
     sources: [source('aud_plugin_settings.cpp')],
     graph: true,
@@ -71,6 +75,20 @@ const tests = [
       source('aud_plugin_midi.cpp'),
       source('aud_plugin_settings.cpp'),
       source('aud_plugin_sync.cpp'),
+      source('aud_plugin_transport.cpp'),
+    ],
+    graph: true,
+    packages: true,
+  },
+  {
+    file: 'aud_plugin_graph_test.cpp',
+    sources: [
+      ...bundleSources,
+      source('aud_plugin_engine.cpp'),
+      source('aud_plugin_graph.cpp'),
+      source('aud_plugin_settings.cpp'),
+      source('aud_plugin_sync.cpp'),
+      source('aud_plugin_transport.cpp'),
     ],
     graph: true,
     packages: true,

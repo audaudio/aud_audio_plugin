@@ -10,12 +10,14 @@
   "domain": [
     "Engine over the headless host: control thread, lock-free parameter ring, presets, offline waits, latency and tail (plugin-002)",
     "plugin.json, document, presets and state as JSON; content locations; system log; macOS, iOS and Windows",
+    "Graph edits of an editor while the instance plays: message graph (GraphSession), adoption, node messages, the edited document in the state (schema 2), memory reserve on iOS",
+    "Editor MIDI with a sample position or for the host only, transport for editors, audio input, the folder shared: of app and plugins (AudSharedFolder)",
     "Node build of the core, the graph and the node packages from a package config: recipes, cached objects, generated registration (build-001)",
-    "Dart end of the shell protocol: AudShellMessage and its framing AudShellCodec"
+    "Dart end of the shell protocol, version 4: AudShellMessage, AudShellGraph.link for an AudRemoteGraph, AudShellTransport, and the framing AudShellCodec"
   ],
   "interfaces": {
     "uses": {
-      "aud_audio_graph": "package dependency; the headless host in C, aud_json, the graph sources compiled by scripts/plugin-build.js",
+      "aud_audio_graph": "package dependency; the headless host in C, AudGraphLink, aud_json, the graph sources compiled by scripts/plugin-build.js",
       "aud_audio_core": "package dependency; the ABI headers, AudCommand of the shell protocol"
     },
     "usedBy": {

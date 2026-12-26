@@ -11,12 +11,16 @@
 #include "aud_plugin_bundle.hpp"
 
 #include <TargetConditionals.h>
+#import <Foundation/Foundation.h>
 #if TARGET_OS_OSX
 #import <AppKit/AppKit.h>
 #endif
 #include <dlfcn.h>
 #include <limits.h>
 #include <os/log.h>
+#if TARGET_OS_IPHONE
+#include <os/proc.h>
+#endif
 #include <stdlib.h>
 #include <unistd.h>
 
@@ -66,6 +70,18 @@ std::string appWithIdentifier(const std::string& identifier) {
 }
 
 // #############################################################################
+std::string sharedFolder(const std::string& appGroup, const std::string&,
+                         const std::string&) {
+  if (appGroup.empty()) return {};
+  @autoreleasepool {
+    NSURL* url = [[NSFileManager defaultManager]
+        containerURLForSecurityApplicationGroupIdentifier:
+            [NSString stringWithUTF8String:appGroup.c_str()]];
+    return url != nil ? std::string(url.path.UTF8String) : std::string();
+  }
+}
+
+// #############################################################################
 void systemLog(bool error, const std::string& message) {
   if (error) {
     os_log_error(pluginLog(), "%{public}s", message.c_str());
@@ -76,5 +92,17 @@ void systemLog(bool error, const std::string& message) {
 
 // #############################################################################
 long processId() { return static_cast<long>(getpid()); }
+
+// #############################################################################
+int64_t availableMemory() {
+#if TARGET_OS_IPHONE
+  // 0 where the system sets the process no limit, as in the simulator and for an
+  // iPad app on a Mac.
+  const size_t available = os_proc_available_memory();
+  return available > 0 ? static_cast<int64_t>(available) : -1;
+#else
+  return -1;
+#endif
+}
 
 }  // namespace aud_plugin

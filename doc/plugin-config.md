@@ -30,10 +30,20 @@ format, e.g. its identity, to `plugin.json` and reads them itself.
   //   app:<bundle id>:<path>   inside the installed app with that id
   //                            (macOS)
   //   bundle:<path>            inside the plugin's own bundle
+  //   shared:<path>            inside the folder the app shares with its
+  //                            plugins: the container of `appGroup` on
+  //                            Apple's platforms,
+  //                            %LOCALAPPDATA%\<vendor>\<name> on Windows.
+  //                            Assets of the document may name it as well
   "content": [
     "containing-app:Contents/Resources/content/sfz",
     "app:com.audanika:Contents/Resources/content/sfz"
   ],
+  // 1 for an audio input; the document then has "inputChannels": [2]. 0 by
+  // default.
+  "inputs": 0,
+  // The memory in MB an edit of the graph leaves free on iOS; 64 by default.
+  "memoryReserveMB": 64,
   // The voice budget of aud_dsp_sampler for the process; 0 lifts it.
   "voiceBudget": 0,
   // Whether the transport runs on at the host's tempo while the host is
@@ -56,7 +66,7 @@ format, e.g. its identity, to `plugin.json` and reads them itself.
   // host's generic view.
   "editor": "Audanika Editor.app",
   // The app group of the app the plugin ships in, which a sandboxed editor
-  // shares with the plugin.
+  // shares with the plugin, and whose container is `shared:`.
   "appGroup": "TEAMID.com.audanika",
   // The editor's size in points when a host opens it, and the smallest the
   // host may make it.

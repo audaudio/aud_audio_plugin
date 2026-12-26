@@ -12,6 +12,7 @@
 #include <cstring>
 
 #include "aud_clock.h"
+#include "aud_json.hpp"
 
 #include "aud_plugin_bundle.hpp"
 #include "aud_plugin_packages.hpp"
@@ -25,6 +26,26 @@ constexpr int64_t kNotificationPeriodNs = 33'000'000;
 
 // How long the control thread sleeps when nothing wakes it.
 constexpr int64_t kIdleWaitNs = 10'000'000;
+
+// How often it looks for the adoption of an edit, and for how long after the
+// edit: without a block that renders nothing is adopted.
+constexpr int64_t kAdoptionPeriodNs = 5'000'000;
+constexpr int64_t kAdoptionWaitNs = 1'000'000'000;
+
+// The longest document edits may make, in bytes: the message that carries it
+// to an editor must fit a frame of 16 MB.
+constexpr uint64_t kMaxDocumentBytes = 12 << 20;
+
+// The nodes the graph may have. Those that edits or another document replaced
+// count until a block has faded them out, and while the host renders nothing
+// none does.
+constexpr uint32_t kMaxNodes = 4096;
+
+// How long the host may take to hand back a value an edit told it.
+constexpr int64_t kEchoNs = 1'000'000'000;
+
+// The memory an edit leaves free by default.
+constexpr int64_t kMemoryReserve = 64 << 20;
 
 // How long an offline block waits for the control thread at most.
 constexpr int64_t kOfflineWaitNs = 100'000'000;
@@ -44,6 +65,17 @@ float clamp(const EngineParam& param, float value) {
   return std::min(param.max, std::max(param.min, value));
 }
 
+// A document without what only its layout says: a shell keeps it in a state,
+// which writes it in another one.
+std::string compact(const std::string& document) {
+  aud::Json json;
+  if (!aud::parseJson(document.data(), document.size(), &json, nullptr)) {
+    return document;
+  }
+  std::string text;
+  aud::writeJson(json, 0, &text);
+  return text;
+}
 
 }  // namespace
 
@@ -78,7 +110,9 @@ std::string diagnosticName(int32_t code) {
 
 // .............................................................................
 Engine::Engine()
-    : changes_(1024) {
+    : changes_(1024),
+      availableMemory_(availableMemory),
+      memoryReserve_(kMemoryReserve) {
   thread_ = std::thread([this] { loop(); });
 }
 
@@ -103,16 +137,21 @@ Engine::~Engine() {
 
 // .............................................................................
 bool Engine::open(const std::string& document, const std::string& baseDirectory,
-                  double sampleRate, uint32_t maxFrames, std::string* error) {
+                  double sampleRate, uint32_t maxFrames, std::string* error,
+                  uint32_t inputs) {
   bool ok = false;
   run([&] {
+    const std::vector<uint32_t> inputChannels(inputs, 2);
     const uint32_t outputChannels[] = {2};
     AudGraphConfig config{};
     config.struct_size = sizeof(AudGraphConfig);
     config.sample_rate = sampleRate;
     config.max_frames = maxFrames;
+    config.num_input_buses = inputs;
+    config.input_channels = inputChannels.data();
     config.num_output_buses = 1;
     config.output_channels = outputChannels;
+    config.max_nodes = kMaxNodes;
     graph_ = aud_graph_create(&config);
     if (graph_ == nullptr) {
       if (error != nullptr) *error = "aud_graph_create failed";
@@ -122,17 +161,38 @@ bool Engine::open(const std::string& document, const std::string& baseDirectory,
     AudHostOptions options{};
     options.struct_size = sizeof(AudHostOptions);
     options.base_directory = baseDirectory.empty() ? nullptr : baseDirectory.c_str();
+    options.max_document_bytes = kMaxDocumentBytes;
+    options.resolve_path = resolveAsset;
+    options.resolve_user = this;
     host_ = aud_host_create(graph_, &options);
     if (host_ == nullptr) {
       if (error != nullptr) *error = "aud_host_create failed";
       return;
     }
     rampFrames_ = static_cast<uint32_t>(std::lround(sampleRate * kRampSeconds));
+    sampleRate_.store(sampleRate, std::memory_order_relaxed);
     ok = loadOnControl(document, error);
-    if (ok) collectParams();
+    if (!ok) return;
+    openedDocument_ = document;
+    inputs_ = inputs;
+    collectParams();
   });
   if (ok) rtHost_.store(host_, std::memory_order_release);
   return ok;
+}
+
+// .............................................................................
+void Engine::setSharedFolder(std::string folder) {
+  run([&] { sharedFolder_ = std::move(folder); });
+}
+
+// The path of an asset in the shared folder; null for one elsewhere.
+const char* Engine::resolveAsset(void* engine, const char* path) {
+  constexpr char kPrefix[] = "shared:";
+  if (std::strncmp(path, kPrefix, sizeof(kPrefix) - 1) != 0) return nullptr;
+  auto* self = static_cast<Engine*>(engine);
+  self->sharedAsset_ = locate(path, {}, self->sharedFolder_);
+  return self->sharedAsset_.empty() ? nullptr : self->sharedAsset_.c_str();
 }
 
 // .............................................................................
@@ -151,6 +211,7 @@ bool Engine::prepare(double sampleRate, uint32_t maxFrames) {
     const bool running = aud_graph_state(graph_) == AUD_GRAPH_RUNNING;
     if (running) aud_graph_stop(graph_);
     ok = aud_graph_prepare(graph_, sampleRate, maxFrames) == AUD_OK;
+    sampleRate_.store(sampleRate, std::memory_order_relaxed);
     rampFrames_ = static_cast<uint32_t>(std::lround(sampleRate * kRampSeconds));
     if (running) aud_graph_start(graph_);
   });
@@ -185,23 +246,35 @@ void Engine::setPresets(const std::vector<ShellPreset>* presets,
 bool Engine::applyPreset(const ShellPreset& preset, std::string* error) {
   bool ok = true;
   run([&] {
-    if (host_ == nullptr) {
-      ok = false;
-      return;
+    // What the realtime thread asked for before is older.
+    drainParams();
+    dropRequestedPreset();
+    refusedDocument_.clear();
+    ok = applyOnControl(preset, error);
+  });
+  return ok;
+}
+
+bool Engine::applyOnControl(const ShellPreset& preset, std::string* error) {
+  if (host_ == nullptr) return false;
+  bool ok = true;
+  for (const auto& [node, json] : preset.nodes) {
+    const int32_t result =
+        aud_host_apply_preset(host_, node.c_str(), json.data(), json.size());
+    if (result == AUD_ERROR_QUEUE_FULL || !parked_.empty()) {
+      parkPreset(node, json, result == AUD_ERROR_QUEUE_FULL);
     }
-    for (const auto& [node, json] : preset.nodes) {
-      if (aud_host_apply_preset(host_, node.c_str(), json.data(), json.size()) !=
-          AUD_OK) {
-        // The other nodes still take their part: a sound with one node
-        // missing beats a mix of two presets.
-        ok = false;
-        if (error != nullptr) {
-          *error = "preset " + preset.id + ", node " + node + ": " +
-                   aud_host_last_error(host_);
-        }
+    if (result != AUD_OK && result != AUD_ERROR_QUEUE_FULL) {
+      // The other nodes still take their part: a sound with one node
+      // missing beats a mix of two presets.
+      ok = false;
+      if (error != nullptr) {
+        *error = "preset " + preset.id + ", node " + node + ": " +
+                 aud_host_last_error(host_);
       }
     }
-  });
+  }
+  tellListeners(nullptr);
   return ok;
 }
 
@@ -217,6 +290,7 @@ float Engine::value(uint32_t id) {
   float result = 0;
   run([&] {
     drainParams();
+    applyRequestedPreset();
     if (host_ != nullptr) aud_host_get_param(host_, id, &result);
     // A parked change is newer than what the host holds.
     for (const ParamChange& change : parked_) {
@@ -231,7 +305,21 @@ void Engine::setParam(uint32_t id, float plain) {
   run([&] {
     if (host_ == nullptr) return;
     drainParams();
-    if (const EngineParam* p = param(id)) passOn(id, clamp(*p, plain));
+    applyRequestedPreset();
+    if (const EngineParam* p = param(id)) {
+      forgetEchoes(id);
+      passOn(id, clamp(*p, plain));
+    }
+  });
+}
+
+// .............................................................................
+void Engine::setParams(const std::vector<std::pair<uint32_t, float>>& values) {
+  run([&] {
+    for (const auto& [id, plain] : values) {
+      setParam(id, plain);
+    }
+    if (!values.empty()) tellListeners(nullptr);
   });
 }
 
@@ -312,6 +400,12 @@ void Engine::render(const EngineBlock& block) AUD_PLUGIN_NONBLOCKING {
   request.frames = block.frames;
   request.num_output_buses = 1;
   request.outputs = &bus;
+  // Without an input the graph renders silence into its input bus.
+  AudAudioBus input{sizeof(AudAudioBus), 2, const_cast<float**>(block.inputs)};
+  if (inputs_ > 0 && block.inputs != nullptr) {
+    request.num_input_buses = 1;
+    request.inputs = &input;
+  }
   request.num_events = block.numEvents;
   request.events = block.events;
   request.transport = block.transport;
@@ -320,6 +414,23 @@ void Engine::render(const EngineBlock& block) AUD_PLUGIN_NONBLOCKING {
   hostRequest.flags = block.offline ? AUD_PROCESS_OFFLINE : 0;
   hostRequest.request = &request;
   aud_host_render(host, &hostRequest);
+  position_.store(aud_graph_sample_position(aud_host_graph(host)),
+                  std::memory_order_relaxed);
+}
+
+// .............................................................................
+void Engine::publishTransport(const AudTransportSegment& segment,
+                              bool plays) AUD_PLUGIN_NONBLOCKING {
+  TransportState state;
+  state.tempo = segment.tempo;
+  state.beat = static_cast<double>(segment.beat) /
+               static_cast<double>(AUD_BEAT_FACTOR);
+  state.plays = plays;
+  state.moving = (segment.flags & AUD_SEGMENT_PLAYING) != 0;
+  state.samplePosition = samplePosition();
+  state.sampleRate = sampleRate_.load(std::memory_order_relaxed);
+  state.timeNs = aud_clock_now_ns();
+  transport_.write(state);
 }
 
 // .............................................................................
@@ -335,9 +446,338 @@ void Engine::run(const std::function<void()>& task) {
   done_.wait(lock, [&] { return tasksDone_ >= ticket; });
 }
 
+// .............................................................................
+void Engine::post(std::function<void()> task) {
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    tasks_.push_back(std::move(task));
+    ++tasksQueued_;
+  }
+  wake_.post();
+}
+
+// .............................................................................
+void Engine::setEditObserver(const std::vector<ShellParam>& hostParams,
+                             EditObserver observer) {
+  run([&] {
+    hostParams_.clear();
+    for (const ShellParam& shellParam : hostParams) {
+      // The shells leave out one the document does not have.
+      if (param(shellParam.id) == nullptr) continue;
+      hostParams_[shellParam.id] = shellParam.node;
+    }
+    observer_ = std::move(observer);
+  });
+}
+
+// .............................................................................
+void Engine::setMemoryGuard(std::function<int64_t()> available,
+                            int64_t reserve) {
+  run([&] {
+    if (available != nullptr) availableMemory_ = std::move(available);
+    memoryReserve_ = reserve;
+  });
+}
+
+// .............................................................................
+void Engine::addListener(EngineListener* listener) {
+  listeners_.push_back(listener);
+}
+
+// .............................................................................
+void Engine::removeListener(EngineListener* listener) {
+  listeners_.erase(std::remove(listeners_.begin(), listeners_.end(), listener),
+                   listeners_.end());
+}
+
+// .............................................................................
+GraphEdit Engine::editGraph(const aud::Json& edits,
+                            const EngineListener* origin) {
+  GraphEdit result;
+  if (host_ == nullptr) {
+    result.code = AUD_ERROR_STATE;
+    result.message = "no document is open";
+    return result;
+  }
+  // What the host changed before.
+  drainParams();
+  applyRequestedPreset();
+  result.message = refusalOf(edits, &result.code);
+  if (result.code != AUD_OK) return result;
+  const std::vector<uint32_t> removed = parkedOfRemoved(edits);
+  std::string text;
+  aud::writeJson(edits, 0, &text);
+  result.code =
+      aud_host_edit(host_, text.data(), text.size(), &result.revision);
+  if (result.code != AUD_OK) {
+    result.message = aud_host_last_error(host_);
+    if (result.revision == 0) return result;
+    result.refused.resize(edits.array.size());
+    const int32_t count = aud_host_refused_edits(
+        host_, result.refused.data(),
+        static_cast<uint32_t>(result.refused.size()));
+    result.refused.resize(std::min(static_cast<size_t>(std::max(0, count)),
+                                   result.refused.size()));
+  }
+  // What waits is older than the values that are in, and than a node that took
+  // the place of another.
+  for (const uint32_t id : removed) unpark(id);
+  for (size_t i = 0; i < edits.array.size() && !parked_.empty(); ++i) {
+    const aud::Json& edit = edits.array[i];
+    if (edit.find("op")->string != "param" ||
+        std::count(result.refused.begin(), result.refused.end(), i) > 0) {
+      continue;
+    }
+    unpark(aud_host_param_id(edit.find("node")->string.c_str(),
+                             edit.find("param")->string.c_str()));
+  }
+  parkRefused(edits, &result);
+  lastEditNs_ = aud_clock_now_ns();
+  if (!edits.array.empty()) refusedDocument_.clear();
+  isEdited_ = isEdited_ || !edits.array.empty();
+  for (size_t i = 0; i < edits.array.size(); ++i) {
+    const aud::Json& edit = edits.array[i];
+    if (edit.find("op")->string != "param" ||
+        std::count(result.refused.begin(), result.refused.end(), i) > 0) {
+      continue;
+    }
+    const uint32_t id =
+        aud_host_param_id(edit.find("node")->string.c_str(),
+                          edit.find("param")->string.c_str());
+    if (hostParams_.count(id) == 0) continue;
+    const float plain = static_cast<float>(edit.find("value")->number);
+    if (observer_.isEchoed) {
+      echoes_.push_back({id, plain, lastEditNs_ + kEchoNs});
+    }
+    if (observer_.hostParamSet) observer_.hostParamSet(id, plain);
+  }
+  if (!edits.array.empty()) {
+    if (observer_.edited) observer_.edited();
+    tellListeners(origin);
+  }
+  return result;
+}
+
+// .............................................................................
+std::string Engine::editedGraph() {
+  std::string document;
+  run([&] {
+    if (host_ == nullptr) return;
+    drainParams();
+    applyRequestedPreset();
+    document = refusedDocument_;
+    if (!document.empty() || !isEdited_) return;
+    size_t size = 0;
+    // The states of the nodes may grow between the two calls.
+    int32_t result = aud_host_save(host_, nullptr, 0, &size);
+    while (result == AUD_ERROR_BUFFER_TOO_SMALL) {
+      document.assign(size + 1, '\0');
+      result = aud_host_save(host_, &document[0], document.size(), &size);
+    }
+    if (result != AUD_OK) {
+      logError(std::string("The graph does not save: ") +
+               aud_host_last_error(host_));
+      size = 0;
+    }
+    document.resize(size);
+    aud::Json json;
+    if (parked_.empty() || !aud::parseJson(document.data(), document.size(),
+                                           &json, nullptr)) {
+      return;
+    }
+    addParked(&json);
+    document.clear();
+    aud::writeJson(json, 2, &document);
+    document.push_back('\n');
+  });
+  return document;
+}
+
+// .............................................................................
+bool Engine::restoreGraph(const std::string& document, std::string* error,
+                          const ShellPreset* preset) {
+  bool ok = false;
+  run([&] {
+    // What the host asked for before is older.
+    drainParams();
+    dropRequestedPreset();
+    echoes_.clear();
+    refusedDocument_.clear();
+    ok = restoreOnControl(document, error);
+    if (!ok) refusedDocument_ = document;
+    if (preset == nullptr || isEdited_) return;
+    std::string problem;
+    if (!applyOnControl(*preset, &problem)) logError(problem);
+  });
+  return ok;
+}
+
+bool Engine::restoreOnControl(const std::string& document, std::string* error) {
+  if (document.empty() && !isEdited_) return true;
+  // A host that undoes a change of something else restores what plays.
+  if (!document.empty() && compact(document) == compact(editedGraph())) {
+    return true;
+  }
+  bool ok = true;
+  bool isOther = false;
+  if (!document.empty()) {
+    ok = isOther = loadOnControl(document, error);
+    for (const auto& [id, node] : hostParams_) {
+      if (!ok || aud_host_param_index(host_, id) >= 0) continue;
+      if (error != nullptr) {
+        *error = "the document has no node " + node + " with its parameter";
+      }
+      ok = false;
+    }
+  }
+  if (document.empty() || (!ok && (isOther || isEdited_))) {
+    std::string problem;
+    if (!loadOnControl(openedDocument_, &problem)) logError(problem);
+  }
+  isEdited_ = ok && !document.empty();
+  parked_.clear();
+  tellListeners(nullptr);
+  return ok;
+}
+
+// Keeps the values a full queue refused for the next drain, as those of the
+// host: while the host renders nothing, no block empties the queue. For the
+// editor they are in; what else was refused stays refused.
+void Engine::parkRefused(const aud::Json& edits, GraphEdit* result) {
+  auto& refused = result->refused;
+  refused.erase(
+      std::remove_if(refused.begin(), refused.end(),
+                     [&](uint32_t place) {
+                       const aud::Json& edit = edits.array[place];
+                       if (edit.find("op")->string != "param" ||
+                           edit.find("at") != nullptr) {
+                         return false;
+                       }
+                       park(aud_host_param_id(
+                                edit.find("node")->string.c_str(),
+                                edit.find("param")->string.c_str()),
+                            static_cast<float>(edit.find("value")->number));
+                       return true;
+                     }),
+      refused.end());
+  if (result->revision == 0 || !refused.empty()) return;
+  result->code = AUD_OK;
+  result->message.clear();
+}
+
+// The parameters that wait and belong to a node the edits remove.
+std::vector<uint32_t> Engine::parkedOfRemoved(const aud::Json& edits) const {
+  std::vector<uint32_t> ids;
+  for (const ParamChange& change : parked_) {
+    AudHostParam found{};
+    found.struct_size = sizeof(AudHostParam);
+    const int32_t index = aud_host_param_index(host_, change.id);
+    if (index < 0 ||
+        aud_host_param(host_, static_cast<uint32_t>(index), &found) != AUD_OK) {
+      continue;
+    }
+    for (const aud::Json& edit : edits.array) {
+      const aud::Json* op = edit.find("op");
+      const aud::Json* node = edit.find("node");
+      if (op != nullptr && op->string == "remove" && node != nullptr &&
+          node->string == found.node_id) {
+        ids.push_back(change.id);
+        break;
+      }
+    }
+  }
+  return ids;
+}
+
+// The values of a preset for `node` are newer than what waits; when the full
+// queue refused some of them they wait themselves.
+void Engine::parkPreset(const std::string& node, const std::string& json,
+                        bool isRefused) {
+  aud::Json preset;
+  if (!aud::parseJson(json.data(), json.size(), &preset, nullptr)) return;
+  const aud::Json* params = preset.find("params");
+  if (params == nullptr) return;
+  for (const auto& [name, value] : params->object) {
+    const uint32_t id = aud_host_param_id(node.c_str(), name.c_str());
+    if (isRefused) {
+      park(id, static_cast<float>(value.number));
+    } else {
+      unpark(id);
+    }
+  }
+}
+
+// .............................................................................
+void Engine::addParked(aud::Json* document) const {
+  for (const ParamChange& change : parked_) {
+    AudHostParam found{};
+    found.struct_size = sizeof(AudHostParam);
+    const int32_t index = aud_host_param_index(host_, change.id);
+    if (index < 0 ||
+        aud_host_param(host_, static_cast<uint32_t>(index), &found) != AUD_OK) {
+      continue;
+    }
+    for (auto& [key, nodes] : document->object) {
+      if (key != "nodes") continue;
+      for (aud::Json& node : nodes.array) {
+        if (node.find("id")->string != found.node_id) continue;
+        aud::Json preset = *node.find("preset");
+        aud::Json params = *preset.find("params");
+        params.set(found.param_id, aud::Json::ofNumber(change.plain));
+        preset.set("params", std::move(params));
+        node.set("preset", std::move(preset));
+      }
+    }
+  }
+}
+
+// Why the shell refuses edits before the graph sees them, with the code; the
+// graph itself finds everything else.
+std::string Engine::refusalOf(const aud::Json& edits, int32_t* code) const {
+  *code = AUD_OK;
+  bool grows = false;
+  for (const aud::Json& edit : edits.array) {
+    const aud::Json* op = edit.find("op");
+    const aud::Json* node = edit.find("node");
+    if (op == nullptr) continue;
+    grows = grows || op->string == "create" || op->string == "string";
+    if (op->string != "remove" || node == nullptr) continue;
+    for (const auto& [id, name] : hostParams_) {
+      if (name != node->string) continue;
+      *code = AUD_ERROR_UNSUPPORTED;
+      return "node " + name + " has a parameter of the plugin and stays";
+    }
+  }
+  const int64_t available = grows ? availableMemory_() : -1;
+  if (available >= 0 && available < memoryReserve_) {
+    *code = AUD_ERROR_OUT_OF_MEMORY;
+    return "the plugin has " + std::to_string(available >> 20) +
+           " MB of memory left and keeps " +
+           std::to_string(memoryReserve_ >> 20);
+  }
+  return {};
+}
+
+void Engine::tellListeners(const EngineListener* origin) {
+  // A listener may end in the call.
+  const std::vector<EngineListener*> listeners = listeners_;
+  for (EngineListener* listener : listeners) {
+    if (listener != origin) listener->graphChanged();
+  }
+}
+
+bool Engine::awaitsAdoption(int64_t now) const {
+  return now - lastEditNs_ < kAdoptionWaitNs &&
+         std::any_of(listeners_.begin(), listeners_.end(),
+                     [](const EngineListener* listener) {
+                       return listener->awaitsAdoption();
+                     });
+}
+
 void Engine::loop() {
   for (;;) {
-    wake_.waitFor(kIdleWaitNs);
+    wake_.waitFor(awaitsAdoption(aud_clock_now_ns()) ? kAdoptionPeriodNs
+                                                     : kIdleWaitNs);
     std::deque<std::function<void()>> tasks;
     {
       std::lock_guard<std::mutex> lock(mutex_);
@@ -353,9 +793,23 @@ void Engine::loop() {
     drainParams();
     applyRequestedPreset();
     const int64_t now = aud_clock_now_ns();
-    if (now - lastNotificationsNs_ >= kNotificationPeriodNs) {
+    const bool period = now - lastNotificationsNs_ >= kNotificationPeriodNs;
+    if (graph_ != nullptr && (period || awaitsAdoption(now))) {
+      const uint32_t revision = aud_graph_revision(graph_);
+      for (EngineListener* listener : listeners_) {
+        listener->graphAdopted(revision);
+      }
+    }
+    if (period) {
       lastNotificationsNs_ = now;
       takeNotifications();
+      takeMessages();
+      TransportState transport;
+      if (!listeners_.empty() && transport_.read(&transport)) {
+        for (EngineListener* listener : listeners_) {
+          listener->transportSeen(transport);
+        }
+      }
     }
   }
 }
@@ -412,7 +866,8 @@ void Engine::drainParams() {
   while (changes_.pop(change)) {
     ++taken;
     const EngineParam* p = param(change.id);
-    if (p == nullptr) continue;
+    if (p == nullptr || isEcho(*p, change.plain)) continue;
+    forgetEchoes(change.id);
     passOn(change.id, clamp(*p, change.plain));
   }
   if (taken > 0) {
@@ -421,17 +876,61 @@ void Engine::drainParams() {
   }
 }
 
+// Whether the host hands back what an edit told it: the graph has the value, and
+// maybe still ramps to it or waits for its time, or has a newer one. What the
+// host changes itself counts, and so does all that comes after it.
+bool Engine::isEcho(const EngineParam& param, float plain) {
+  const int64_t now = aud_clock_now_ns();
+  echoes_.erase(std::remove_if(
+                    echoes_.begin(), echoes_.end(),
+                    [now](const Echo& echo) { return echo.untilNs < now; }),
+                echoes_.end());
+  // What the way through a normalized float may change.
+  const float tolerance =
+      2e-6f * std::max(param.max - param.min, std::fabs(plain));
+  const auto found =
+      std::find_if(echoes_.begin(), echoes_.end(), [&](const Echo& echo) {
+        return echo.id == param.id && std::fabs(echo.plain - plain) <= tolerance;
+      });
+  if (found == echoes_.end()) return false;
+  // The host leaves out values when many come at once.
+  echoes_.erase(std::remove_if(
+                    echoes_.begin(), found + 1,
+                    [&](const Echo& echo) { return echo.id == param.id; }),
+                found + 1);
+  return true;
+}
+
+void Engine::forgetEchoes(uint32_t id) {
+  echoes_.erase(std::remove_if(echoes_.begin(), echoes_.end(),
+                               [id](const Echo& echo) { return echo.id == id; }),
+                echoes_.end());
+}
+
+// Forgets a preset that was asked for and not applied yet.
+void Engine::dropRequestedPreset() {
+  const uint64_t requests = presetRequests_.load(std::memory_order_acquire);
+  requestedPreset_.store(-1, std::memory_order_relaxed);
+  presetsTaken_.store(requests, std::memory_order_release);
+  drained_.post();
+}
+
 void Engine::applyRequestedPreset() {
+  // presetApplied_ asks for values.
+  if (appliesPreset_) return;
   const uint64_t requests = presetRequests_.load(std::memory_order_acquire);
   if (presetsTaken_.load(std::memory_order_relaxed) >= requests) return;
   const int32_t index = requestedPreset_.exchange(-1, std::memory_order_relaxed);
   if (index >= 0 && presets_ != nullptr &&
       static_cast<size_t>(index) < presets_->size()) {
     std::string error;
-    if (!applyPreset((*presets_)[static_cast<size_t>(index)], &error)) {
+    appliesPreset_ = true;
+    refusedDocument_.clear();
+    if (!applyOnControl((*presets_)[static_cast<size_t>(index)], &error)) {
       logError(error);
     }
     if (presetApplied_) presetApplied_(static_cast<uint32_t>(index));
+    appliesPreset_ = false;
   }
   presetsTaken_.store(requests, std::memory_order_release);
   drained_.post();
@@ -440,19 +939,28 @@ void Engine::applyRequestedPreset() {
 // Hands one change to the host. The graph's queue refuses it while no block
 // drains the queue (a host flushing parameters with empty process calls);
 // then the change is parked, newest value per id, and passed on again with
-// the next drain.
+// the next drain. A parameter whose node an edit removed takes none.
 bool Engine::passOn(uint32_t id, float value) {
-  if (aud_host_set_param(host_, id, value, rampFrames_) != AUD_OK) {
-    for (ParamChange& parked : parked_) {
-      if (parked.id == id) {
-        parked.plain = value;
-        return false;
-      }
-    }
-    parked_.push_back({id, value});
-    return false;
+  const int32_t result = aud_host_set_param(host_, id, value, rampFrames_);
+  if (result == AUD_ERROR_NOT_FOUND) return false;
+  if (result != AUD_OK) park(id, value);
+  return result == AUD_OK;
+}
+
+void Engine::unpark(uint32_t id) {
+  parked_.erase(
+      std::remove_if(parked_.begin(), parked_.end(),
+                     [id](const ParamChange& p) { return p.id == id; }),
+      parked_.end());
+}
+
+void Engine::park(uint32_t id, float value) {
+  for (ParamChange& parked : parked_) {
+    if (parked.id != id) continue;
+    parked.plain = value;
+    return;
   }
-  return true;
+  parked_.push_back({id, value});
 }
 
 void Engine::takeNotifications() {
@@ -469,6 +977,22 @@ void Engine::takeNotifications() {
     }
   } while (taken == 32);
   logDiagnostics(aud_clock_now_ns());
+}
+
+// Takes the messages of the nodes for whom follows the graph.
+void Engine::takeMessages() {
+  if (graph_ == nullptr) return;
+  AudGraphMessage messages[8];
+  for (auto& message : messages) message.struct_size = sizeof(AudGraphMessage);
+  int32_t taken = 0;
+  do {
+    taken = aud_graph_take_messages(graph_, messages, 8);
+    for (int32_t i = 0; i < taken; ++i) {
+      for (EngineListener* listener : listeners_) {
+        listener->graphMessage(messages[i]);
+      }
+    }
+  } while (taken == 8);
 }
 
 // Logs the diagnostics since the last log, at most every

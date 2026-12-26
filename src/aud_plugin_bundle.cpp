@@ -98,7 +98,8 @@ bool isFile(const std::string& path) {
 }
 
 // #############################################################################
-std::string locate(const std::string& location, const std::string& bundle) {
+std::string locate(const std::string& location, const std::string& bundle,
+                   const std::string& shared) {
   if (startsWith(location, "containing-app:")) {
     const std::string app = containingApp(bundle);
     return app.empty() ? std::string() : joinPath(app, location.substr(15));
@@ -114,14 +115,18 @@ std::string locate(const std::string& location, const std::string& bundle) {
     return app.empty() ? std::string() : joinPath(app, location.substr(colon + 1));
   }
   if (startsWith(location, "bundle:")) return joinPath(bundle, location.substr(7));
+  if (startsWith(location, "shared:")) {
+    return shared.empty() ? std::string() : joinPath(shared, location.substr(7));
+  }
   return {};
 }
 
 // #############################################################################
 std::string contentDirectory(const std::vector<std::string>& locations,
-                             const std::string& bundle) {
+                             const std::string& bundle,
+                             const std::string& shared) {
   for (const std::string& location : locations) {
-    const std::string candidate = locate(location, bundle);
+    const std::string candidate = locate(location, bundle, shared);
     if (isDirectory(candidate)) return candidate;
   }
   return {};

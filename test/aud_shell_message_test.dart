@@ -4,7 +4,10 @@
 // Use of this source code is governed by terms that can be
 // found in the LICENSE file in the root of this package.
 
+import 'dart:async';
+
 import 'package:aud_audio_core/aud_audio_core.dart';
+import 'package:aud_audio_graph/aud_audio_graph.dart';
 import 'package:aud_audio_plugin/aud_audio_plugin.dart';
 import 'package:test/test.dart';
 
@@ -42,6 +45,41 @@ void main() {
 
   // Every message with the JSON the plugin's C++ side reads and writes.
   final cases = <(AudShellMessage, Map<String, Object?>)>[
+    (
+      const AudShellTransport(
+        tempo: 90,
+        beat: 4.5,
+        plays: true,
+        samplePosition: 96000,
+        sampleRate: 48000,
+        timeNs: 123,
+        instance: 1,
+      ),
+      {
+        'type': 'transport',
+        'instance': 1,
+        'tempo': 90,
+        'beat': 4.5,
+        'plays': true,
+        'samplePosition': 96000,
+        'sampleRate': 48000,
+        'timeNs': 123,
+      },
+    ),
+    (
+      const AudShellMidi([0x90, 60, 100], at: 4800, hostOnly: true),
+      {
+        'type': 'midi',
+        'instance': 0,
+        'bytes': [0x90, 60, 100],
+        'at': 4800,
+        'hostOnly': true,
+      },
+    ),
+    (
+      const AudShellGraph({'kind': 'adopted', 'revision': 3}, instance: 1),
+      {'type': 'graph', 'instance': 1, 'kind': 'adopted', 'revision': 3},
+    ),
     (
       const AudShellHello(token: 'abc', instance: 1, pid: 42),
       {
@@ -254,6 +292,47 @@ void main() {
           'AudShellClose({type: close})',
         );
       });
+    });
+  });
+
+  group('AudShellGraph', () {
+    test('refuses a message without a kind', () {
+      expect(
+        () => AudShellMessage.fromJson({'type': 'graph', 'instance': 1}),
+        throwsFormatException,
+      );
+    });
+
+    test('link(messages, send) opens the graph of one instance', () async {
+      final messages = StreamController<AudShellMessage>();
+      final sent = <AudShellMessage>[];
+      final opening = AudRemoteGraph.open(
+        AudShellGraph.link(messages.stream, sent.add, instance: 2),
+      );
+      expect(sent.single.toJson(), {
+        'type': 'graph',
+        'instance': 2,
+        'kind': 'open',
+      });
+      AudShellGraph document(int instance, String node) => AudShellGraph({
+        'kind': 'document',
+        'revision': 1,
+        'document': {
+          'schema': 1,
+          'nodes': [
+            {'id': node, 'type': 'aud.test.node'},
+          ],
+        },
+        'types': [const AudNodeDescriptor(typeId: 'aud.test.node').toJson()],
+      }, instance: instance);
+      messages
+        ..add(const AudShellShow(instance: 2))
+        ..add(document(1, 'other'))
+        ..add(document(2, 'mine'));
+      final graph = await opening;
+      expect(graph.nodes.single.name, 'mine');
+      await graph.close();
+      await messages.close();
     });
   });
 

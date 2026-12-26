@@ -22,6 +22,8 @@ using aud::Json;
 namespace {
 
 constexpr int64_t kSchema = 1;
+// The schema of a state with a graph document.
+constexpr int64_t kDocumentStateSchema = 2;
 
 bool fail(std::string* error, const std::string& message) {
   if (error != nullptr) *error = message;
@@ -65,6 +67,27 @@ bool schemaOf(const Json& object, const std::string& what, std::string* error) {
   if (schema == nullptr || !schema->isInteger() ||
       schema->integer() != kSchema) {
     return fail(error, what + " needs schema 1");
+  }
+  return true;
+}
+
+// The audio inputs, and that the document has a bus for them.
+bool readInputs(const Json& config, const Json& document, Settings* out,
+                std::string* error) {
+  const Json* inputs = config.find("inputs");
+  if (inputs != nullptr) {
+    if (!inputs->isInteger() || inputs->integer() < 0 || inputs->integer() > 1) {
+      return fail(error, "inputs is 0 or 1");
+    }
+    out->inputs = static_cast<uint32_t>(inputs->integer());
+  }
+  const Json* channels = document.find("inputChannels");
+  const size_t buses =
+      channels != nullptr && channels->isArray() ? channels->array.size() : 0;
+  if (buses != out->inputs || (buses == 1 && channels->array[0].number != 2)) {
+    return fail(error, "plugin.json has inputs " + std::to_string(out->inputs) +
+                           ", the document needs inputChannels " +
+                           (out->inputs == 0 ? "[]" : "[2]"));
   }
   return true;
 }
@@ -191,6 +214,7 @@ bool parseSettings(const std::string& configText, const std::string& document,
   if (!parse(configText, "plugin.json", &config, error) ||
       !schemaOf(config, "plugin.json", error) ||
       !stringOf(config, "name", "plugin.json", true, &out->name, error) ||
+      !stringOf(config, "vendor", "plugin.json", false, &out->vendor, error) ||
       !stringOf(config, "editor", "plugin.json", false, &out->editor, error) ||
       !stringOf(config, "appGroup", "plugin.json", false, &out->appGroup,
                 error)) {
@@ -225,6 +249,13 @@ bool parseSettings(const std::string& configText, const std::string& document,
     }
     out->voiceBudget = static_cast<int32_t>(budget->integer());
   }
+  if (const Json* reserve = config.find("memoryReserveMB")) {
+    if (!reserve->isInteger() || reserve->integer() < 0 ||
+        reserve->integer() > 65536) {
+      return fail(error, "memoryReserveMB is no size");
+    }
+    out->memoryReserveMB = static_cast<int32_t>(reserve->integer());
+  }
   if (const Json* free = config.find("freeRunningTransport")) {
     if (!free->isBool()) return fail(error, "freeRunningTransport is no boolean");
     out->freeRunningTransport = free->boolean;
@@ -233,7 +264,10 @@ bool parseSettings(const std::string& configText, const std::string& document,
     return false;
   }
   Json documentJson;
-  if (!parse(document, "document", &documentJson, error)) return false;
+  if (!parse(document, "document", &documentJson, error) ||
+      !readInputs(config, documentJson, out, error)) {
+    return false;
+  }
   out->document = document;
   return readPresets(presets, out, error);
 }
@@ -267,7 +301,13 @@ bool readSettings(const std::string& directory, Settings* out,
 // #############################################################################
 std::string encodeState(const ShellState& state) {
   Json root = Json::ofObject();
-  root.set("schema", Json::ofNumber(kSchema));
+  Json document;
+  const bool hasDocument =
+      !state.document.empty() &&
+      aud::parseJson(state.document.data(), state.document.size(), &document,
+                     nullptr);
+  root.set("schema",
+           Json::ofNumber(hasDocument ? kDocumentStateSchema : kSchema));
   root.set("preset", Json::ofString(state.preset));
   Json params = Json::ofObject();
   for (const auto& [id, value] : state.params) {
@@ -280,6 +320,7 @@ std::string encodeState(const ShellState& state) {
   }
   root.set("controls", std::move(controls));
   if (!state.editor.empty()) root.set("editor", Json::ofString(state.editor));
+  if (hasDocument) root.set("document", std::move(document));
   std::string text;
   aud::writeJson(root, 0, &text);
   return text;
@@ -288,9 +329,22 @@ std::string encodeState(const ShellState& state) {
 // #############################################################################
 bool decodeState(const std::string& text, ShellState* out, std::string* error) {
   Json root;
-  if (!parse(text, "state", &root, error) || !schemaOf(root, "state", error) ||
-      !stringOf(root, "preset", "state", false, &out->preset, error)) {
+  if (!parse(text, "state", &root, error)) return false;
+  const Json* schema = root.find("schema");
+  if (schema == nullptr || !schema->isInteger() ||
+      (schema->integer() != kSchema &&
+       schema->integer() != kDocumentStateSchema)) {
+    return fail(error, "state needs schema 1 or 2");
+  }
+  if (!stringOf(root, "preset", "state", false, &out->preset, error)) {
     return false;
+  }
+  if (schema->integer() == kDocumentStateSchema) {
+    const Json* document = root.find("document");
+    if (document == nullptr || !document->isObject()) {
+      return fail(error, "state document is no object");
+    }
+    aud::writeJson(*document, 0, &out->document);
   }
   if (const Json* params = root.find("params")) {
     if (!params->isObject()) return fail(error, "state params is no object");

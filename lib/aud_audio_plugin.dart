@@ -11,5 +11,6 @@
 /// framing.
 library;
 
+export 'src/aud_shared_folder.dart';
 export 'src/aud_shell_codec.dart';
 export 'src/aud_shell_message.dart';

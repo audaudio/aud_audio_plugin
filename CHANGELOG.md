@@ -1,10 +1,15 @@
 # Changelog
 
-## Unreleased
+## 1.1.0 - 2026-12-26
 
 ### Changed
 
 - Upgrade the SDK, the dependencies and the DNA
+- Let an editor change the graph of its instance
+- Tell editors the transport and play their MIDI at a time
+- Share a folder between an app and its plugins
+- Describe the graph session and version 4 of the protocol
+- Keep a graph that does not load in the project
 
 ## 1.0.0 - 2026-11-14
 
@@ -29,7 +34,6 @@
 - Add the blog post of this change, in English and German
 
 - Bring the README to the README template, in English and German
-
 
 ## 0.1.0 - 2026-10-26
 
