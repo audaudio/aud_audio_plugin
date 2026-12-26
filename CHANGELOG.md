@@ -6,11 +6,11 @@
 
 - Upgrade the SDK, the dependencies and the DNA
 - Let an editor change the graph of its instance
+- Tell editors the transport and play their MIDI at a time
 
-The message graph of protocol version 4 carries transactions, their adoption and node messages
-The state holds the document of a graph that was edited
-A plugin can have an audio input
-An edit is refused below a reserve of memory
+AudShellTransport names tempo, beat and sample position of the graph
+AudShellMidi takes a sample position and can go to the host only
+Editors keep settings of up to 4 MB
 
 ## 1.0.0 - 2026-11-14
 

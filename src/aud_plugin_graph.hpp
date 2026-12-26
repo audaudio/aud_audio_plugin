@@ -24,12 +24,16 @@
 // - adopted: the `revision` the audio thread renders now
 // - message: `node`, `message` and `samplePosition` of a message a node sent
 //
-// An editor that never opened the graph hears nothing, so one of an older
+// An editor that never opened the graph hears none of it, so one of an older
 // version meets no message it does not know.
+//
+// The session also sends an editor of version 4 the message `transport`
+// (AudShellTransport) while a view of it is open.
 
 #ifndef AUD_PLUGIN_GRAPH_HPP
 #define AUD_PLUGIN_GRAPH_HPP
 
+#include <cstdint>
 #include <functional>
 
 #include "aud_audio_graph.h"
@@ -40,12 +44,17 @@
 namespace aud_plugin {
 
 // #############################################################################
+// The first version of the protocol with the messages of a session; an editor
+// whose hello names an older one gets none.
+constexpr int64_t kGraphProtocolVersion = 4;
+
+// #############################################################################
 // The conversation of one editor with the graph of one engine; see above.
 class GraphSession : public EngineListener {
  public:
   // ...........................................................................
   // Called with every message for the editor, on the control thread: an object
-  // with the type `graph`, to which the shell adds the instance.
+  // with the type `graph` or `transport`, to which the shell adds the instance.
   using Sender = std::function<void(aud::Json message)>;
 
   // ...........................................................................
@@ -68,11 +77,17 @@ class GraphSession : public EngineListener {
   void receive(aud::Json message);
 
   // ...........................................................................
+  // [non-realtime] Whether the editor hears the transport: one whose hello
+  // names version 4 or later, while a view of it is open.
+  void setHearsTransport(bool hears);
+
+  // ...........................................................................
   // [control thread] What the engine tells.
   bool awaitsAdoption() const override;
   void graphAdopted(uint32_t revision) override;
   void graphMessage(const AudGraphMessage& message) override;
   void graphChanged() override;
+  void transportSeen(const TransportState& state) override;
 
  private:
   void handle(const aud::Json& message);
@@ -85,6 +100,8 @@ class GraphSession : public EngineListener {
   Sender send_;
   // Whether the editor opened the graph.
   bool opened_ = false;
+  bool hearsTransport_ = false;
+  TransportFilter transport_;
   // The last revision a result named, and the last one reported as adopted.
   uint32_t revision_ = 0;
   uint32_t adopted_ = 0;

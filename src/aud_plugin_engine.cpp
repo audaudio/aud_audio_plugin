@@ -148,6 +148,7 @@ bool Engine::open(const std::string& document, const std::string& baseDirectory,
       return;
     }
     rampFrames_ = static_cast<uint32_t>(std::lround(sampleRate * kRampSeconds));
+    sampleRate_.store(sampleRate, std::memory_order_relaxed);
     ok = loadOnControl(document, error);
     if (!ok) return;
     openedDocument_ = document;
@@ -174,6 +175,7 @@ bool Engine::prepare(double sampleRate, uint32_t maxFrames) {
     const bool running = aud_graph_state(graph_) == AUD_GRAPH_RUNNING;
     if (running) aud_graph_stop(graph_);
     ok = aud_graph_prepare(graph_, sampleRate, maxFrames) == AUD_OK;
+    sampleRate_.store(sampleRate, std::memory_order_relaxed);
     rampFrames_ = static_cast<uint32_t>(std::lround(sampleRate * kRampSeconds));
     if (running) aud_graph_start(graph_);
   });
@@ -350,6 +352,23 @@ void Engine::render(const EngineBlock& block) AUD_PLUGIN_NONBLOCKING {
   hostRequest.flags = block.offline ? AUD_PROCESS_OFFLINE : 0;
   hostRequest.request = &request;
   aud_host_render(host, &hostRequest);
+  position_.store(aud_graph_sample_position(aud_host_graph(host)),
+                  std::memory_order_relaxed);
+}
+
+// .............................................................................
+void Engine::publishTransport(const AudTransportSegment& segment,
+                              bool plays) AUD_PLUGIN_NONBLOCKING {
+  TransportState state;
+  state.tempo = segment.tempo;
+  state.beat = static_cast<double>(segment.beat) /
+               static_cast<double>(AUD_BEAT_FACTOR);
+  state.plays = plays;
+  state.moving = (segment.flags & AUD_SEGMENT_PLAYING) != 0;
+  state.samplePosition = samplePosition();
+  state.sampleRate = sampleRate_.load(std::memory_order_relaxed);
+  state.timeNs = aud_clock_now_ns();
+  transport_.write(state);
 }
 
 // .............................................................................
@@ -583,6 +602,12 @@ void Engine::loop() {
       lastNotificationsNs_ = now;
       takeNotifications();
       takeMessages();
+      TransportState transport;
+      if (!listeners_.empty() && transport_.read(&transport)) {
+        for (EngineListener* listener : listeners_) {
+          listener->transportSeen(transport);
+        }
+      }
     }
   }
 }

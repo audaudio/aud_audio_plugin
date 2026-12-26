@@ -121,7 +121,7 @@ struct ShellState {
 // #############################################################################
 // The longest settings of an editor a state keeps, in bytes
 // (AudShellSettings.maxLength).
-constexpr size_t kMaxEditorSettings = 256 * 1024;
+constexpr size_t kMaxEditorSettings = 4 << 20;
 
 // #############################################################################
 // The state as JSON text: of schema 1, which every version of the shells reads,

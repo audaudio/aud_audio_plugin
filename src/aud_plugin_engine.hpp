@@ -46,6 +46,7 @@
 #include "aud_plugin_config.hpp"
 #include "aud_plugin_settings.hpp"
 #include "aud_plugin_sync.hpp"
+#include "aud_plugin_transport.hpp"
 
 namespace aud {
 struct Json;
@@ -140,6 +141,10 @@ class EngineListener {
   // ...........................................................................
   // Somebody else changed the graph or values of it.
   virtual void graphChanged() = 0;
+
+  // ...........................................................................
+  // The transport of the last block, with every look at the notifications.
+  virtual void transportSeen(const TransportState& state) = 0;
 };
 
 // #############################################################################
@@ -234,6 +239,25 @@ class Engine {
   // ...........................................................................
   // [realtime] Renders one block into planar output channels.
   void render(const EngineBlock& block) AUD_PLUGIN_NONBLOCKING;
+
+  // ...........................................................................
+  // [realtime] The first frame of the next block in the samples of the graph:
+  // the clock of the times an editor names.
+  int64_t samplePosition() const AUD_PLUGIN_NONBLOCKING {
+    return position_.load(std::memory_order_relaxed);
+  }
+
+  // ...........................................................................
+  // [realtime] Tells the editors where the transport stands with the block
+  // that renders next: `segment` is what TransportClock made for it, `plays`
+  // what the host said.
+  void publishTransport(const AudTransportSegment& segment,
+                        bool plays) AUD_PLUGIN_NONBLOCKING;
+
+  // ...........................................................................
+  // [any thread but realtime] The transport of the last block; false before
+  // the first.
+  bool transport(TransportState* state) const { return transport_.read(state); }
 
   // ...........................................................................
   // [offline rendering thread] Waits until the control thread has passed
@@ -332,6 +356,9 @@ class Engine {
   AudHost* host_ = nullptr;
   // The host as the realtime thread sees it, published by open().
   std::atomic<AudHost*> rtHost_{nullptr};
+  std::atomic<int64_t> position_{0};
+  std::atomic<double> sampleRate_{48000};
+  TransportSnapshot transport_;
   std::vector<EngineParam> params_;
   uint32_t rampFrames_ = 0;
   uint32_t inputs_ = 0;

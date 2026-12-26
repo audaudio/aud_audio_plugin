@@ -170,6 +170,9 @@ int main() {
       expectEqual(decodeState(R"({"schema": 1, "preset": "a"})", &back, &error), true);
       expectEqual(back.editor, std::string());
       ShellState state;
+      state.editor = std::string(kMaxEditorSettings, '"');
+      expectEqual(decodeState(encodeState(state), &back, &error), true);
+      expectEqual(back.editor == state.editor, true);
       state.editor = std::string(kMaxEditorSettings + 1, 'x');
       expectEqual(decodeState(encodeState(state), &back, &error), false);
       expectEqual(decodeState(R"({"schema": 1, "editor": 3})", &back, &error), false);

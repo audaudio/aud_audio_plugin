@@ -458,6 +458,70 @@ int main() {
     });
   });
 
+  group("transport", [] {
+    test("reaches an editor that hears it", [] {
+      Opened opened;
+      Editor editor(opened.engine);
+      Editor deaf(opened.engine);
+      editor.session.setHearsTransport(true);
+      TransportClock clock(true);
+      clock.reset(48000);
+      HostTransport host;
+      host.tempoValid = true;
+      host.tempo = 90;
+      const auto block = [&] {
+        AudTransportSegment segment;
+        clock.advance(host, kFrames, &segment);
+        opened.engine.publishTransport(segment, host.playing);
+        opened.render(1);
+      };
+      const auto next = [&] {
+        for (int i = 0; i < 1000; ++i) {
+          block();
+          {
+            std::lock_guard<std::mutex> lock(editor.mutex);
+            if (!editor.heard.empty()) {
+              const Json found = editor.heard.front();
+              editor.heard.erase(editor.heard.begin());
+              return found;
+            }
+          }
+          std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+        aud_plugin_test::fail("no transport", __FILE__, __LINE__);
+        return Json::ofObject();
+      };
+      const Json first = next();
+      expectEqual(textOf(first, "type"), std::string("transport"));
+      expectEqual(numberOf(first, "tempo"), 90.0);
+      expectEqual(numberOf(first, "sampleRate"), 48000.0);
+      expectEqual(first.find("plays")->boolean, false);
+      expectEqual(numberOf(first, "timeNs") > 0, true);
+      // The beat and the sample position are of the same block.
+      const Json second = next();
+      const double frames =
+          numberOf(second, "samplePosition") - numberOf(first, "samplePosition");
+      expectEqual(frames > 0, true);
+      expectNear(numberOf(second, "beat") - numberOf(first, "beat"),
+                 frames / 48000 * 1.5, 1e-6);
+      host.playing = true;
+      host.positionValid = true;
+      host.position = 64;
+      Json third = next();
+      while (!third.find("plays")->boolean) third = next();
+      expectNear(numberOf(third, "beat"), 64, 1e-6);
+      editor.session.setHearsTransport(false);
+      opened.engine.run([] {});
+      const size_t before = editor.count();
+      for (int i = 0; i < 50; ++i) {
+        block();
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+      }
+      expectEqual(editor.count(), before);
+      expectEqual(deaf.count(), size_t(0));
+    });
+  });
+
   group("messages", [] {
     test("go to a node and come back from it", [] {
       Opened opened;

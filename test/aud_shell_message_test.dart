@@ -46,6 +46,37 @@ void main() {
   // Every message with the JSON the plugin's C++ side reads and writes.
   final cases = <(AudShellMessage, Map<String, Object?>)>[
     (
+      const AudShellTransport(
+        tempo: 90,
+        beat: 4.5,
+        plays: true,
+        samplePosition: 96000,
+        sampleRate: 48000,
+        timeNs: 123,
+        instance: 1,
+      ),
+      {
+        'type': 'transport',
+        'instance': 1,
+        'tempo': 90,
+        'beat': 4.5,
+        'plays': true,
+        'samplePosition': 96000,
+        'sampleRate': 48000,
+        'timeNs': 123,
+      },
+    ),
+    (
+      const AudShellMidi([0x90, 60, 100], at: 4800, hostOnly: true),
+      {
+        'type': 'midi',
+        'instance': 0,
+        'bytes': [0x90, 60, 100],
+        'at': 4800,
+        'hostOnly': true,
+      },
+    ),
+    (
       const AudShellGraph({'kind': 'adopted', 'revision': 3}, instance: 1),
       {'type': 'graph', 'instance': 1, 'kind': 'adopted', 'revision': 3},
     ),

@@ -234,6 +234,29 @@ void GraphSession::graphChanged() {
   if (opened_) sendDocument(false);
 }
 
+// .............................................................................
+void GraphSession::setHearsTransport(bool hears) {
+  engine_.post([this, hears] {
+    hearsTransport_ = hears;
+    transport_ = TransportFilter();
+  });
+}
+
+// .............................................................................
+void GraphSession::transportSeen(const TransportState& state) {
+  if (!hearsTransport_ || !transport_.passes(state)) return;
+  Json message = Json::ofObject();
+  message.set("type", Json::ofString("transport"));
+  message.set("tempo", Json::ofNumber(state.tempo));
+  message.set("beat", Json::ofNumber(state.beat));
+  message.set("plays", Json::ofBool(state.plays));
+  message.set("samplePosition",
+              Json::ofNumber(static_cast<double>(state.samplePosition)));
+  message.set("sampleRate", Json::ofNumber(state.sampleRate));
+  message.set("timeNs", Json::ofNumber(static_cast<double>(state.timeNs)));
+  send_(std::move(message));
+}
+
 void GraphSession::handle(const Json& message) {
   const Json* kind = message.find("kind");
   if (kind == nullptr || !kind->isString() || engine_.host() == nullptr) return;

@@ -12,7 +12,8 @@ import 'package:aud_audio_graph/aud_audio_graph.dart';
 /// The version of the shell protocol that [AudShellHello] and
 /// [AudShellWelcome] carry. Version 3 adds the editor's
 /// settings: [AudShellSettings] and [AudShellWelcome.settings]. Version 4 adds
-/// the graph of the instance: [AudShellGraph].
+/// the graph of the instance, [AudShellGraph], and its [AudShellTransport], a
+/// time and a way for [AudShellMidi], and longer [AudShellSettings].
 const int audShellProtocolVersion = 4;
 
 // #############################################################################
@@ -40,6 +41,7 @@ sealed class AudShellMessage {
         'midi' => AudShellMidi.fromJson(json),
         'settings' => AudShellSettings.fromJson(json),
         'graph' => AudShellGraph.fromJson(json),
+        'transport' => AudShellTransport.fromJson(json),
         'show' => AudShellShow(instance: _instance(json)),
         'hide' => AudShellHide(instance: _instance(json)),
         'remove' => AudShellRemove(instance: _instance(json)),
@@ -364,7 +366,11 @@ final class AudShellSettings extends AudShellMessage {
       AudShellSettings(json['settings']! as String, instance: _instance(json));
 
   /// The longest settings the plugin keeps; it ignores longer ones.
-  static const int maxLength = 256 * 1024;
+  static const int maxLength = 4 * 1024 * 1024;
+
+  /// The longest settings a plugin keeps whose welcome names a version below
+  /// 4.
+  static const int maxLengthBeforeVersion4 = 256 * 1024;
 
   /// The settings, a text of the editor's own format.
   final String settings;
@@ -441,26 +447,121 @@ final class AudShellGraph extends AudShellMessage {
 }
 
 // #############################################################################
-/// To the plugin: MIDI 1.0 bytes the editor played, e.g. the notes of its
-/// play surface. The plugin plays them with its next block and sends them
-/// to the host through its event output, so that a MIDI track records them.
-final class AudShellMidi extends AudShellMessage {
+/// From the plugin: where the transport of the graph stands (version 4), while
+/// a view of the editor is open. It comes ten times a second, and at once when
+/// the tempo or [plays] changes or the beat jumps. An editor counts with 120
+/// quarter notes per minute until the first one arrives.
+///
+/// The transport names the sample position of the graph, not the position in
+/// the song of the host: that is the clock the times of [AudShellMidi.at] and
+/// of an [AudRemoteGraph] count in, and it does not jump back when the song
+/// loops.
+final class AudShellTransport extends AudShellMessage {
   /// Creates the message.
-  const AudShellMidi(this.bytes, {super.instance});
+  const AudShellTransport({
+    super.instance,
+    required this.tempo,
+    required this.beat,
+    required this.plays,
+    required this.samplePosition,
+    required this.sampleRate,
+    required this.timeNs,
+  });
 
   /// A message from [toJson].
-  factory AudShellMidi.fromJson(Map<String, Object?> json) => AudShellMidi([
-    for (final byte in json['bytes']! as List<Object?>) (byte! as num).toInt(),
-  ], instance: _instance(json));
+  factory AudShellTransport.fromJson(Map<String, Object?> json) =>
+      AudShellTransport(
+        tempo: _double(json, 'tempo'),
+        beat: _double(json, 'beat'),
+        plays: json['plays']! as bool,
+        samplePosition: _int(json, 'samplePosition'),
+        sampleRate: _double(json, 'sampleRate'),
+        timeNs: _int(json, 'timeNs'),
+        instance: _instance(json),
+      );
+
+  /// The tempo in quarter notes per minute.
+  final double tempo;
+
+  /// The beat in quarter notes as the graph counts it: a node that follows the
+  /// tempo agrees with it, also while the host is stopped.
+  final double beat;
+
+  /// Whether the host plays; the beat may run on without it.
+  final bool plays;
+
+  /// The first frame of the block the transport was read for, in the samples of
+  /// the graph.
+  final int samplePosition;
+
+  /// The sample rate of the graph.
+  final double sampleRate;
+
+  /// When that block was rendered, in the time of `AudClock`. A host may render
+  /// ahead of what is heard.
+  final int timeNs;
+
+  @override
+  Map<String, Object?> toJson() => {
+    'type': 'transport',
+    'instance': instance,
+    'tempo': tempo,
+    'beat': beat,
+    'plays': plays,
+    'samplePosition': samplePosition,
+    'sampleRate': sampleRate,
+    'timeNs': timeNs,
+  };
+}
+
+// #############################################################################
+/// To the plugin: MIDI 1.0 bytes the editor played, e.g. the notes of its
+/// play surface. The plugin plays them with its next block, or at [at], and
+/// sends them to the host through its event output, so that a MIDI track
+/// records them.
+///
+/// A plugin whose welcome names a version below 4 knows neither [at] nor
+/// [hostOnly]: it plays the message at once and in the graph.
+final class AudShellMidi extends AudShellMessage {
+  /// Creates the message.
+  const AudShellMidi(
+    this.bytes, {
+    this.at,
+    this.hostOnly = false,
+    super.instance,
+  });
+
+  /// A message from [toJson].
+  factory AudShellMidi.fromJson(Map<String, Object?> json) => AudShellMidi(
+    [
+      for (final byte in json['bytes']! as List<Object?>)
+        (byte! as num).toInt(),
+    ],
+    at: (json['at'] as num?)?.toInt(),
+    hostOnly: json['hostOnly'] == true,
+    instance: _instance(json),
+  );
 
   /// Complete MIDI 1.0 messages with their status bytes.
   final List<int> bytes;
+
+  /// The sample position of the graph the messages play at, which
+  /// [AudShellTransport.samplePosition] tells; null plays them at once, as does
+  /// a time that is over. At most 1024 messages wait, none longer than ten
+  /// seconds; the plugin drops what is beyond.
+  final int? at;
+
+  /// Whether the messages go to the MIDI output of the plugin only, not into
+  /// its graph.
+  final bool hostOnly;
 
   @override
   Map<String, Object?> toJson() => {
     'type': 'midi',
     'instance': instance,
     'bytes': bytes,
+    'at': ?at,
+    if (hostOnly) 'hostOnly': true,
   };
 }
 
