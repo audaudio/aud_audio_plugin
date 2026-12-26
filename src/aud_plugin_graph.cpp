@@ -6,6 +6,7 @@
 
 #include "aud_plugin_graph.hpp"
 
+#include <algorithm>
 #include <cstdint>
 #include <cstring>
 #include <limits>
@@ -262,7 +263,9 @@ void GraphSession::handle(const Json& message) {
   if (kind == nullptr || !kind->isString() || engine_.host() == nullptr) return;
   if (kind->string == "open") {
     opened_ = true;
-    sendDocument(true);
+    if (!sendDocument(true)) {
+      refuse(message, AUD_ERROR_STATE, aud_host_last_error(engine_.host()));
+    }
   } else if (kind->string == "edit") {
     edit(message);
   } else if (kind->string == "message") {
@@ -270,7 +273,7 @@ void GraphSession::handle(const Json& message) {
   }
 }
 
-void GraphSession::sendDocument(bool withTypes) {
+bool GraphSession::sendDocument(bool withTypes) {
   AudHost* host = engine_.host();
   Json message = graphMessageOf("document");
   Json document;
@@ -281,8 +284,9 @@ void GraphSession::sendDocument(bool withTypes) {
           &document)) {
     logError(std::string("The graph has no document: ") +
              aud_host_last_error(host));
-    return;
+    return false;
   }
+  engine_.addParked(&document);
   adopted_ = aud_graph_revision(engine_.graph());
   message.set("revision", Json::ofNumber(adopted_));
   message.set("document", std::move(document));
@@ -296,6 +300,7 @@ void GraphSession::sendDocument(bool withTypes) {
     message.set("types", std::move(types));
   }
   send_(std::move(message));
+  return true;
 }
 
 void GraphSession::edit(const Json& message) {
@@ -356,7 +361,7 @@ void GraphSession::sendToNode(const Json& message) {
   AudTimestamp time{};
   time.struct_size = sizeof(AudTimestamp);
   time.domain = AUD_TIME_SAMPLE;
-  if (at != nullptr) time.value = at->integer();
+  if (at != nullptr) time.value = std::max<int64_t>(0, at->integer());
   const int32_t result = aud_graph_send_message(
       engine_.graph(), handle, &native, at == nullptr ? nullptr : &time,
       event == nullptr ? 0 : static_cast<uint32_t>(event->integer()));

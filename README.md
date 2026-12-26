@@ -89,6 +89,9 @@ final graph = await AudRemoteGraph.open(AudShellGraph.link(messages, send));
   edit but not removed
 - Edits may make a graph document 12 MB long; an edit that creates a node or
   sets a text is refused below `memoryReserveMB` of free memory on iOS
+- A project whose graph does not load, e.g. for a missing file, plays the graph
+  of the plugin with the preset and keeps its own; an edit or another preset
+  replaces it
 
 ## Documentation
 

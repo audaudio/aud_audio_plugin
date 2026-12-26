@@ -65,6 +65,30 @@ std::string param(const std::string& node, const std::string& id, double value) 
          R"(", "value": )" + std::to_string(value) + "}";
 }
 
+// An edit `param` with a ramp, or at a time.
+std::string later(const std::string& node, const std::string& id, double value,
+                  const std::string& more) {
+  std::string edit = param(node, id, value);
+  edit.pop_back();
+  return edit + ", " + more + "}";
+}
+
+ShellParam hostParam(const std::string& node, const std::string& id) {
+  ShellParam param;
+  param.node = node;
+  param.param = id;
+  param.id = aud_host_param_id(node.c_str(), id.c_str());
+  return param;
+}
+
+ShellPreset amplitude(const std::string& id, double value) {
+  ShellPreset preset;
+  preset.id = id;
+  preset.nodes = {{"osc", R"({"schema": 1, "type": "aud.graph.oscillator",
+                   "params": {"amplitude": )" + std::to_string(value) + "}}"}};
+  return preset;
+}
+
 // The far end of a session: sends text, and keeps what it hears.
 struct Editor {
   explicit Editor(Engine& engine)
@@ -250,19 +274,127 @@ int main() {
       Opened opened;
       Editor editor(opened.engine);
       std::string edits = added("two", 0.5, 1);
-      for (int i = 0; i < 1030; ++i) {
-        edits += ", " + param("out", "master", i % 2 == 0 ? 0.5 : 1);
+      for (int i = 0; i < 4100; ++i) {
+        edits += ", " + later("out", "master", 0.5, R"("at": 9000)");
       }
       editor.edit(1, edits);
       const Json result = editor.next("result");
-      expectEqual(numberOf(result, "code"), double(AUD_ERROR_QUEUE_FULL));
+      expectEqual(numberOf(result, "code"), double(AUD_ERROR_CAPACITY));
       expectEqual(numberOf(result, "revision") > 0, true);
       const Json* refused = result.find("refused");
       expectEqual(refused != nullptr && !refused->array.empty(), true);
       if (refused == nullptr || refused->array.empty()) return;
-      expectEqual(refused->array.back().number, 1031.0);
+      expectEqual(refused->array.back().number, 4101.0);
       // The node is in all the same.
       expectEqual(opened.render(8) > 0.3f, true);
+    });
+    test("keeps the last value while the host renders nothing", [] {
+      Opened opened;
+      Editor editor(opened.engine);
+      for (int i = 1; i <= 1200; ++i) {
+        editor.edit(i, param("osc", "amplitude", i / 2400.0));
+      }
+      for (int i = 1; i <= 1200; ++i) {
+        const Json result = editor.next("result");
+        if (result.find("code") != nullptr) {
+          aud_plugin_test::fail("edit " + std::to_string(i) + " was refused",
+                                __FILE__, __LINE__);
+          break;
+        }
+      }
+      // A project saved now has it too.
+      Opened other;
+      std::string error;
+      expectEqual(other.engine.restoreGraph(opened.engine.editedGraph(), &error),
+                  true);
+      expectNear(other.render(8), 0.5, 1e-6);
+      opened.render(4);
+      opened.engine.value(0);
+      expectNear(opened.render(8), 0.5, 1e-6);
+    });
+    test("a preset and a new node are newer than what waits", [] {
+      Opened opened;
+      const uint32_t level = aud_host_param_id("osc", "amplitude");
+      Editor editor(opened.engine);
+      const auto fill = [&](const std::string& node) {
+        std::string edits = param(node, "amplitude", 0.0625);
+        for (int i = 0; i < 1100; ++i) edits += ", " + param(node, "amplitude", 0.9);
+        editor.edit(1, edits);
+        expectEqual(editor.next("result").find("code") == nullptr, true);
+      };
+      fill("osc");
+      // An editor that opens now sees the value that is to come.
+      editor.send(R"({"kind": "open"})");
+      const Json document = editor.next("document");
+      const Json& node = document.find("document")->find("nodes")->array[0];
+      expectNear(numberOf(*node.find("preset")->find("params"), "amplitude"),
+                 0.9, 1e-6);
+      std::string error;
+      expectEqual(opened.engine.applyPreset(amplitude("loud", 0.5), &error), true);
+      expectNear(opened.engine.value(level), 0.5, 1e-6);
+      opened.render(4);
+      opened.engine.value(level);
+      expectNear(opened.render(16), 0.5, 1e-5);
+      fill("osc");
+      editor.edit(2, R"({"op": "remove", "node": "osc"}, )" + added("osc", 0.125, 1));
+      editor.next("result");
+      opened.render(4);
+      opened.engine.value(level);
+      expectNear(opened.render(16), 0.125, 1e-5);
+      // In the order the host asked for.
+      const std::vector<ShellPreset> presets = {amplitude("loud", 1)};
+      opened.engine.setPresets(&presets, nullptr);
+      opened.engine.requestPreset(0);
+      opened.engine.setParam(level, 0.25f);
+      expectNear(opened.engine.value(level), 0.25, 1e-6);
+      opened.engine.pushParam(level, 0.75f);
+      opened.engine.applyPreset(presets[0], &error);
+      expectNear(opened.engine.value(level), 1, 1e-6);
+    });
+    test("a host without echoes sets any value", [] {
+      Opened opened;
+      const ShellParam level = hostParam("osc", "amplitude");
+      opened.engine.setEditObserver({level}, {});
+      Editor editor(opened.engine);
+      editor.edit(1, param("osc", "amplitude", 1));
+      editor.edit(2, param("osc", "amplitude", 0));
+      editor.next("result");
+      editor.next("result");
+      opened.engine.pushParam(level.id, 1);
+      expectNear(opened.engine.value(level.id), 1, 1e-6);
+    });
+    test("ramps on when the host hands the value back", [] {
+      Opened opened;
+      const ShellParam level = hostParam("osc", "amplitude");
+      std::vector<float> told;
+      opened.engine.setEditObserver(
+          {level},
+          {{}, [&](uint32_t, float value) { told.push_back(value); }, true});
+      Editor editor(opened.engine);
+      const auto echo = [&](float value) {
+        opened.engine.pushParam(level.id, value);
+        opened.engine.value(level.id);
+      };
+      editor.edit(1, later("osc", "amplitude", 0.75, R"("rampFrames": 48000)"));
+      editor.next("result");
+      expectEqual(told.size(), size_t(1));
+      // Through a normalized float the value is not quite the same.
+      echo(std::nextafter(0.75f, 1.0f));
+      const float after = opened.render(20);
+      expectEqual(after > 0.25f && after < 0.4f, true);
+      // The echo of a value that is not the newest any more.
+      editor.edit(2, param("osc", "amplitude", 0.5));
+      editor.edit(3, param("osc", "amplitude", 0.6));
+      editor.next("result");
+      editor.next("result");
+      echo(0.5f);
+      expectNear(opened.render(16), 0.6, 1e-5);
+      echo(0.6f);
+      // What the host sets itself counts, also to a value it had.
+      echo(0.5f);
+      expectNear(opened.render(16), 0.5, 1e-5);
+      echo(0.6f);
+      expectNear(opened.render(16), 0.6, 1e-5);
     });
     test("tells the other editors, and the shell", [] {
       Opened opened;
@@ -379,7 +511,159 @@ int main() {
     });
   });
 
+  group("a preset the host asked for", [] {
+    test("is older than what follows it", [] {
+      const std::vector<ShellPreset> presets = {amplitude("loud", 1),
+                                                amplitude("quiet", 0.125)};
+      const uint32_t level = aud_host_param_id("osc", "amplitude");
+      for (int round = 0; round < 20; ++round) {
+        Opened opened;
+        int applied = 0;
+        // The shells read the values back in the call.
+        opened.engine.setPresets(&presets, [&](uint32_t) {
+          applied += 1;
+          opened.engine.value(level);
+        });
+        std::string error;
+        opened.engine.requestPreset(1);
+        expectNear(opened.engine.value(level), 0.125, 1e-6);
+        Editor editor(opened.engine);
+        editor.edit(1, added("two", 0.5, 1));
+        editor.next("result");
+        opened.engine.requestPreset(0);
+        const std::string loud = opened.engine.editedGraph();
+        expectEqual(applied, 2);
+        // A restored state and a chosen preset replace one that waits.
+        opened.engine.requestPreset(1);
+        expectEqual(opened.engine.restoreGraph(loud, &error), true);
+        expectNear(opened.engine.value(level), 1, 1e-6);
+        opened.engine.requestPreset(0);
+        opened.engine.applyPreset(presets[1], &error);
+        expectNear(opened.engine.value(level), 0.125, 1e-6);
+      }
+    });
+  });
+
   group("the state of an instance", [] {
+    test("is restored again and again while nothing renders", [] {
+      Opened opened;
+      Editor editor(opened.engine);
+      std::string edits;
+      for (int i = 0; i < 60; ++i) {
+        edits += (i == 0 ? "" : ", ") + added("n" + std::to_string(i), 0, 1);
+      }
+      editor.edit(1, edits);
+      editor.next("result");
+      const std::string one = opened.engine.editedGraph();
+      editor.edit(2, param("osc", "amplitude", 0.5));
+      editor.next("result");
+      const std::string two = opened.engine.editedGraph();
+      std::string error;
+      for (int i = 0; i < 20; ++i) {
+        expectEqual(opened.engine.restoreGraph(i % 2 == 0 ? one : two, &error),
+                    true);
+      }
+      expectEqual(error, std::string());
+      expectNear(opened.render(16), 0.5, 1e-6);
+    });
+    test("that plays already is not loaded again", [] {
+      Opened opened;
+      Editor editor(opened.engine);
+      editor.send(R"({"kind": "open"})");
+      editor.edit(1, added("two", 0.5, 1));
+      const double revision = numberOf(editor.next("result"), "revision");
+      // As the shells keep it.
+      ShellState state;
+      state.document = opened.engine.editedGraph();
+      ShellState read;
+      std::string error;
+      expectEqual(decodeState(encodeState(state), &read, &error), true);
+      expectEqual(opened.engine.restoreGraph(read.document, &error), true);
+      editor.edit(2, param("osc", "amplitude", 0.25));
+      expectEqual(numberOf(editor.next("result"), "revision"), revision);
+    });
+    test("stays in the project when it does not load", [] {
+      const std::filesystem::path folder =
+          std::filesystem::temp_directory_path() / "aud_plugin_graph_missing";
+      std::filesystem::create_directories(folder);
+      std::ofstream(folder / "a.sfz") << "<region>";
+      Opened opened;
+      opened.engine.setSharedFolder(folder.string());
+      Editor editor(opened.engine);
+      editor.edit(1, added("two", 0.5, 1) +
+                         R"(, {"op": "asset", "id": "a", "path": "shared:a.sfz"})");
+      editor.next("result");
+      const std::string document = opened.engine.editedGraph();
+      std::filesystem::remove_all(folder);
+      const std::vector<ShellPreset> presets = {amplitude("loud", 1)};
+      std::string error;
+      const auto missing = [&](Opened& other) {
+        other.engine.setPresets(&presets, nullptr);
+        error.clear();
+        expectEqual(other.engine.restoreGraph(document, &error, &presets[0]),
+                    false);
+        expectEqual(error.find("a.sfz") != std::string::npos, true);
+        // The graph of the bundle plays, with the preset of the state.
+        expectNear(other.render(16), 1, 1e-6);
+        expectEqual(other.engine.editedGraph(), document);
+      };
+      // Also in an instance whose graph is another edited one. What plays
+      // already needs no file.
+      expectEqual(opened.engine.restoreGraph(document, &error), true);
+      editor.edit(2, param("two", "amplitude", 0.25));
+      editor.next("result");
+      missing(opened);
+      expectEqual(opened.engine.restoreGraph("", &error), true);
+      expectEqual(opened.engine.editedGraph(), std::string());
+      // What the user makes of the other graph takes its place.
+      Opened edited;
+      missing(edited);
+      Editor next(edited.engine);
+      next.edit(1, "");
+      next.next("result");
+      expectEqual(edited.engine.editedGraph(), document);
+      next.edit(2, param("osc", "amplitude", 0.5));
+      next.next("result");
+      expectEqual(edited.engine.editedGraph() == document, false);
+      Opened chosen;
+      missing(chosen);
+      chosen.engine.requestPreset(0);
+      expectEqual(chosen.engine.editedGraph(), std::string());
+      missing(chosen);
+      chosen.engine.applyPreset(presets[0], &error);
+      expectEqual(chosen.engine.editedGraph(), std::string());
+      // An edited graph holds what its preset set.
+      Opened held;
+      Editor last(held.engine);
+      last.edit(1, param("osc", "amplitude", 0.5));
+      last.next("result");
+      const std::string half = held.engine.editedGraph();
+      expectEqual(held.engine.restoreGraph("", &error, &presets[0]), true);
+      expectNear(held.render(16), 1, 1e-6);
+      expectEqual(held.engine.restoreGraph("", &error), true);
+      expectEqual(held.engine.restoreGraph(half, &error, &presets[0]), true);
+      expectNear(held.render(16), 0.5, 1e-6);
+      // Once the file is back, the project is whole.
+      std::filesystem::create_directories(folder);
+      std::ofstream(folder / "a.sfz") << "<region>";
+      Opened whole;
+      whole.engine.setSharedFolder(folder.string());
+      expectEqual(whole.engine.restoreGraph(document, &error), true);
+      expectNear(whole.render(8), 0.75, 1e-6);
+      std::filesystem::remove_all(folder);
+    });
+    test("tells the editor of its parameters", [] {
+      Opened opened;
+      Editor editor(opened.engine);
+      editor.send(R"({"kind": "open"})");
+      editor.next("document");
+      const uint32_t level = aud_host_param_id("osc", "amplitude");
+      opened.engine.setParams({{level, 0.5f}});
+      const Json document = editor.next("document");
+      const Json& node = document.find("document")->find("nodes")->array[0];
+      expectEqual(numberOf(*node.find("preset")->find("params"), "amplitude"),
+                  0.5);
+    });
     test("is the document of an edited graph, and only of one", [] {
       Opened opened;
       expectEqual(opened.engine.editedGraph(), std::string());
@@ -419,8 +703,10 @@ int main() {
       master.node = "out";
       master.param = "master";
       master.id = aud_host_param_id("out", "master");
-      opened.engine.setEditObserver({master}, {});
+      // The settings may name one the document does not have.
+      opened.engine.setEditObserver({master, hostParam("gone", "level")}, {});
       std::string error;
+      expectEqual(opened.engine.restoreGraph(kDocument, &error), true);
       expectEqual(opened.engine.restoreGraph("{}", &error), false);
       expectEqual(error.empty(), false);
       const std::string none =
@@ -429,7 +715,7 @@ int main() {
       expectEqual(opened.engine.restoreGraph(none, &error), false);
       expectEqual(error.find("node out") != std::string::npos, true);
       expectNear(opened.render(8), 0.25, 1e-6);
-      expectEqual(opened.engine.editedGraph(), std::string());
+      expectEqual(opened.engine.editedGraph(), none);
     });
   });
 

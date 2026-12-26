@@ -94,6 +94,9 @@ final graph = await AudRemoteGraph.open(AudShellGraph.link(messages, send));
 - Änderungen dürfen ein Graph-Dokument auf 12 MB bringen; unter iOS wird eine
   Änderung, die einen Knoten anlegt oder einen Text setzt, abgelehnt, wenn weniger
   als `memoryReserveMB` Speicher frei ist
+- Ein Projekt, dessen Graph nicht lädt, etwa weil eine Datei fehlt, spielt den
+  Graphen des Plugins mit dem Preset und behält seinen eigenen; eine Änderung
+  oder ein anderes Preset ersetzt ihn
 
 ## Dokumentation
 

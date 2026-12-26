@@ -91,7 +91,7 @@ class GraphSession : public EngineListener {
 
  private:
   void handle(const aud::Json& message);
-  void sendDocument(bool withTypes);
+  bool sendDocument(bool withTypes);
   void edit(const aud::Json& message);
   void sendToNode(const aud::Json& message);
   void refuse(const aud::Json& message, int32_t code, const std::string& text);

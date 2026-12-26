@@ -160,6 +160,10 @@ struct EditObserver {
   // An edit set a parameter the host sees to a plain value; the shell tells
   // the host, which would restore the old one otherwise.
   std::function<void(uint32_t id, float plain)> hostParamSet;
+
+  // ...........................................................................
+  // Whether the host hands such a value back with a later block.
+  bool isEchoed = false;
 };
 
 // #############################################################################
@@ -233,9 +237,13 @@ class Engine {
   float value(uint32_t id);
 
   // ...........................................................................
-  // [non-realtime] Sets a parameter on the control thread, e.g. from a
-  // restored state.
+  // [non-realtime] Sets a parameter on the control thread.
   void setParam(uint32_t id, float plain);
+
+  // ...........................................................................
+  // [non-realtime] Sets the parameters of a restored state, by id, and tells
+  // the listeners once.
+  void setParams(const std::vector<std::pair<uint32_t, float>>& values);
 
   // ...........................................................................
   // [realtime] Hands a parameter change to the control thread.
@@ -307,15 +315,21 @@ class Engine {
 
   // ...........................................................................
   // [non-realtime] The document of a graph that was edited, with the states of
-  // its nodes; empty while the graph is the one of open().
+  // its nodes; empty while the graph is the one of open(). After
+  // restoreGraph() refused a document it is that document, so that a project
+  // saved without e.g. a missing file keeps it, until an edit or another preset
+  // makes another graph.
   std::string editedGraph();
 
   // ...........................................................................
   // [non-realtime] Makes the graph the one of `document`, which
   // editedGraph() gave, or the one of open() again for an empty text; false
-  // with `error`, keeping the graph, when it does not load or lacks a
-  // parameter the host sees.
-  bool restoreGraph(const std::string& document, std::string* error);
+  // with `error` when it does not load or lacks a parameter the host sees. Then
+  // the graph of open() plays, and editedGraph() still gives the document. The
+  // graph of open() takes `preset`, null for none; an edited one holds what its
+  // preset set and what the editor made of it.
+  bool restoreGraph(const std::string& document, std::string* error,
+                    const ShellPreset* preset = nullptr);
 
   // ...........................................................................
   // [control thread] Applies a list of edits of aud_host_edit as one
@@ -326,6 +340,11 @@ class Engine {
   // [control thread] Adds or removes a listener.
   void addListener(EngineListener* listener);
   void removeListener(EngineListener* listener);
+
+  // ...........................................................................
+  // [control thread] Sets in `document`, which the host wrote, the values that
+  // still wait for the queue of the graph.
+  void addParked(aud::Json* document) const;
 
   // ...........................................................................
   // [control thread] The graph and its host; null before open().
@@ -344,12 +363,30 @@ class Engine {
     float plain;
   };
 
+  // An edit of a parameter the host sees, which the host may hand back.
+  struct Echo {
+    uint32_t id;
+    float plain;
+    int64_t untilNs;
+  };
+
   static const char* resolveAsset(void* engine, const char* path);
   void loop();
   bool loadOnControl(const std::string& document, std::string* error);
   void collectParams();
   void drainParams();
   void applyRequestedPreset();
+  void dropRequestedPreset();
+  bool restoreOnControl(const std::string& document, std::string* error);
+  bool applyOnControl(const ShellPreset& preset, std::string* error);
+  bool isEcho(const EngineParam& param, float plain);
+  void forgetEchoes(uint32_t id);
+  void park(uint32_t id, float value);
+  void parkRefused(const aud::Json& edits, GraphEdit* result);
+  void unpark(uint32_t id);
+  std::vector<uint32_t> parkedOfRemoved(const aud::Json& edits) const;
+  void parkPreset(const std::string& node, const std::string& json,
+                  bool isRefused);
   bool passOn(uint32_t id, float value);
   void takeNotifications();
   void takeMessages();
@@ -385,6 +422,8 @@ class Engine {
   // Changes the graph's queue refused, newest value per id (control thread
   // only).
   std::vector<ParamChange> parked_;
+  // What the host is about to hand back, oldest first (control thread only).
+  std::vector<Echo> echoes_;
 
   // The presets and the preset the realtime thread asked for (-1: none),
   // with the count of requests and of those the control thread took.
@@ -397,6 +436,9 @@ class Engine {
   // Edits of the graph (control thread only).
   std::string openedDocument_;
   bool isEdited_ = false;
+  // The document restoreGraph() refused last.
+  std::string refusedDocument_;
+  bool appliesPreset_ = false;
   std::vector<EngineListener*> listeners_;
   EditObserver observer_;
   std::map<uint32_t, std::string> hostParams_;  // the node by the stable id

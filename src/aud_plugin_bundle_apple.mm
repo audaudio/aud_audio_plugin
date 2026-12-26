@@ -96,7 +96,10 @@ long processId() { return static_cast<long>(getpid()); }
 // #############################################################################
 int64_t availableMemory() {
 #if TARGET_OS_IPHONE
-  return static_cast<int64_t>(os_proc_available_memory());
+  // 0 where the system sets the process no limit, as in the simulator and for an
+  // iPad app on a Mac.
+  const size_t available = os_proc_available_memory();
+  return available > 0 ? static_cast<int64_t>(available) : -1;
 #else
   return -1;
 #endif

@@ -9,6 +9,13 @@
 - Tell editors the transport and play their MIDI at a time
 - Share a folder between an app and its plugins
 - Describe the graph session and version 4 of the protocol
+- Keep a graph that does not load in the project
+
+A project with a missing file plays the graph of the plugin and is saved as it was
+A value the host hands back does not end the ramp or the time of an edit
+Parameters an editor sets while the host renders nothing count
+Projects with many nodes open again and again, a preset asked for before a save is in it
+The notes and the sustain pedal of an editor end also when its queue is full
 
 ## 1.0.0 - 2026-11-14
 

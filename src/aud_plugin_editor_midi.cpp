@@ -17,6 +17,20 @@ namespace {
 // The messages on their way to the next block, timed ones included.
 constexpr size_t kQueue = 2 * EditorMidi::kMaxWaiting;
 
+// Whether a message ends notes or lifts the sustain pedal.
+bool ends(const EditorMidiMessage& m) {
+  switch (m.status & 0xF0) {
+    case 0x80:
+      return true;
+    case 0x90:
+      return m.data2 == 0;
+    case 0xB0:
+      return (m.data1 == 64 && m.data2 < 64) || (m.data1 >= 120 && m.data1 <= 123);
+    default:
+      return false;
+  }
+}
+
 }  // namespace
 
 // #############################################################################
@@ -27,10 +41,8 @@ EditorMidi::EditorMidi()
 bool EditorMidi::play(const std::vector<uint8_t>& bytes,
                       std::optional<int64_t> at, bool hostOnly,
                       int64_t position, double sampleRate) {
-  if (at && static_cast<double>(*at) - static_cast<double>(position) >
-                kMaxAhead * sampleRate) {
-    return false;
-  }
+  const double latest = static_cast<double>(position) + kMaxAhead * sampleRate;
+  const bool isTooFar = at && static_cast<double>(*at) > latest;
   bool all = true;
   size_t i = 0;
   while (i < bytes.size()) {
@@ -51,7 +63,14 @@ bool EditorMidi::play(const std::vector<uint8_t>& bytes,
     entry.editor = released_.load(std::memory_order_relaxed);
     i += 1 + count;
     if (entry.timed) {
-      if (timed_.load(std::memory_order_acquire) >= kMaxWaiting) {
+      const bool isEnd = ends(entry.message);
+      if (isTooFar) {
+        all = false;
+        if (!isEnd) continue;
+        entry.at = static_cast<int64_t>(latest);
+      }
+      if (timed_.load(std::memory_order_acquire) >=
+          (isEnd ? kMaxWaiting : kMaxWaiting / 2)) {
         all = false;
         continue;
       }
@@ -84,6 +103,8 @@ void EditorMidi::follow(const EditorMidiMessage& m) AUD_PLUGIN_NONBLOCKING {
       if (m.data1 == 120 || m.data1 == 123) {
         for (size_t key = 0; key < 128; ++key) held_.reset(channel + key);
       }
+      if (m.data1 == kSustain) sustained_.set(channel / 128, m.data2 >= 64);
+      if (m.data1 == 121) sustained_.reset(channel / 128);
       break;
     default:
       break;

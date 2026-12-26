@@ -47,7 +47,8 @@ struct EditorMidiMessage {
 class EditorMidi {
  public:
   // ...........................................................................
-  // The most messages that wait for their time.
+  // The most messages that wait for their time. The second half is for what
+  // ends a note or lifts the pedal, which must find room behind all others.
   static constexpr uint32_t kMaxWaiting = 1024;
 
   // ...........................................................................
@@ -62,13 +63,15 @@ class EditorMidi {
   // without its status and system messages are passed over. `at` is a sample
   // position of the graph, whose next block starts at `position`; without one
   // they play at once, as does what is late. False when some were refused:
-  // the queue is full, or the time is more than kMaxAhead away.
+  // the queue is full, or the time is more than kMaxAhead away. What ends a note
+  // or lifts the pedal is not refused for its time, it comes earlier: the note
+  // would never end.
   bool play(const std::vector<uint8_t>& bytes, std::optional<int64_t> at,
             bool hostOnly, int64_t position, double sampleRate);
 
   // ...........................................................................
   // [non-realtime] The editor goes: with the next block what waits is dropped
-  // and what it holds ends. What is played afterwards belongs to the next one.
+  // and what it holds ends, notes and sustain pedals. What is played afterwards belongs to the next one.
   void release();
 
   // ...........................................................................
@@ -116,6 +119,8 @@ class EditorMidi {
 
   // Both ways, 16 channels, 128 keys.
   static constexpr size_t kNotes = 2 * 16 * 128;
+  static constexpr size_t kChannels = 2 * 16;
+  static constexpr uint8_t kSustain = 64;
 
   template <class Emit>
   void send(const EditorMidiMessage& message, uint32_t offset, Emit& emit) {
@@ -137,6 +142,15 @@ class EditorMidi {
       off.hostOnly = note >= kNotes / 2;
       emit(off, 0u);
     }
+    for (size_t channel = 0; channel < kChannels && sustained_.any(); ++channel) {
+      if (!sustained_.test(channel)) continue;
+      sustained_.reset(channel);
+      EditorMidiMessage up;
+      up.status = static_cast<uint8_t>(0xB0 | (channel % 16));
+      up.data1 = kSustain;
+      up.hostOnly = channel >= kChannels / 2;
+      emit(up, 0u);
+    }
     editor_ = next;
   }
 
@@ -151,11 +165,12 @@ class EditorMidi {
   std::atomic<uint32_t> released_{0};
 
   // Realtime thread: the messages that wait, by their time; the editor that
-  // plays, and the notes it holds.
+  // plays, and the notes and pedals it holds.
   std::unique_ptr<Entry[]> waiting_;
   uint32_t numWaiting_ = 0;
   uint32_t editor_ = 0;
   std::bitset<kNotes> held_;
+  std::bitset<kChannels> sustained_;
 };
 
 }  // namespace aud_plugin

@@ -100,10 +100,16 @@ int main() {
       p.until(1024, 256);
       expectEqual(p.play({0x90, 60, 100}, 1024 + 480000), true);
       expectEqual(p.play({0x90, 60, 100}, 1024 + 480001), false);
+      // The end of a note comes earlier instead: the note would never end.
+      expectEqual(p.play({0x80, 60, 0}, 1024 + 500000), false);
+      expectEqual(p.play({0x90, 60, 0}, INT64_MAX), false);
+      expectEqual(p.until(600000, 4096),
+                  Heard({"481024:90 60", "481024:80 60", "481024:90 60"}));
     });
     test("refuses the message beyond those that can wait", [] {
       Player p;
-      for (uint32_t i = 0; i < EditorMidi::kMaxWaiting; ++i) {
+      constexpr uint32_t kNotes = EditorMidi::kMaxWaiting / 2;
+      for (uint32_t i = 0; i < kNotes; ++i) {
         expectEqual(p.play({0x90, 60, 100}, 1000 + i), true);
       }
       expectEqual(p.play({0x90, 60, 100}, 900), false);
@@ -113,6 +119,22 @@ int main() {
       expectEqual(p.play({0x90, 61, 100}), true);
       expectEqual(p.block(1000).size(), size_t(2));
       expectEqual(p.play({0x90, 60, 100}, 1100), true);
+      // There is room for the end of every note.
+      for (uint32_t i = 0; i < kNotes; ++i) {
+        expectEqual(p.play({0x80, 60, 0}, 2000 + i), true);
+      }
+      expectEqual(p.play({0x80, 60, 0}, 2000), false);
+    });
+    test("finds room for the end of a note behind everything else", [] {
+      Player p;
+      expectEqual(p.play({0xB0, 64, 127, 0x90, 60, 100}, 100), true);
+      bool all = true;
+      for (int i = 0; i < 1100; ++i) all = p.play({0xE0, 0, 64}, 200) && all;
+      expectEqual(all, false);
+      expectEqual(p.play({0x80, 60, 0, 0xB0, 64, 0}, 300), true);
+      const Heard heard = p.until(1024, 256);
+      expectEqual(heard[heard.size() - 2], std::string("300:80 60"));
+      expectEqual(heard.back(), std::string("300:b0 64"));
     });
     test("refuses more than the queue holds while no block renders", [] {
       Player p;
@@ -162,6 +184,17 @@ int main() {
       expectEqual(p.block(64), Heard({"0:90 60", "0:80 60", "0:90 72"}));
       expectEqual(p.block(64), Heard({"100:80 72"}));
     });
+    test("lifts the pedals behind the notes", [] {
+      Player p;
+      p.play({0xB0, 64, 127, 0x90, 60, 100, 0xB1, 64, 127, 0xB1, 64, 0,
+              0xB3, 64, 127, 0xB3, 121, 0});
+      p.play({0xB2, 64, 64}, std::nullopt, true);
+      p.block(64);
+      p.midi.release();
+      expectEqual(p.block(64), Heard({"64:80 60", "64:b0 64", "64:b2 64h"}));
+      p.midi.release();
+      expectEqual(p.block(64), Heard());
+    });
     test("ends nothing after all notes off", [] {
       Player p;
       p.play({0x90, 60, 100, 0x91, 60, 100, 0xB0, 123, 0});
@@ -173,7 +206,7 @@ int main() {
       Player p;
       for (int round = 0; round < 3; ++round) {
         for (uint32_t i = 0; i < EditorMidi::kMaxWaiting; ++i) {
-          expectEqual(p.play({0x90, 60, 100}, p.position + 1000), true);
+          expectEqual(p.play({0x80, 60, 0}, p.position + 1000), true);
         }
         p.midi.release();
         p.block(64);
