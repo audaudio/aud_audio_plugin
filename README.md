@@ -120,7 +120,8 @@ final graph = await AudRemoteGraph.open(AudShellGraph.link(messages, send));
   compile the node packages `aud_dsp_sampler`, `aud_dsp_effects` and
   `aud_audio_script` from their sources (build-001), the generated
   registration of the packages, flags, and a compile cache keyed by sources,
-  flags and headers.
+  flags and headers. A native test links the packages of all recipes, so
+  that a source a recipe misses is found here.
 - **Dart (`lib/`).** The messages of the shell protocol between a plugin and
   its editor (`AudShellMessage`) and their framing (`AudShellCodec`).
 
@@ -146,8 +147,10 @@ dart test
 ```
 
 `test-native.js` builds and runs the native unit tests of `test/native` on
-macOS and Windows; `node --test` runs those of `scripts/plugin-build.js`,
-`dart test` those of the shell protocol.
+macOS and Windows, one of which links the node packages of all recipes;
+`node --test` runs those of `scripts/plugin-build.js`, `dart test` those of
+the shell protocol and the native ones. A package with a new recipe also
+becomes a dev dependency, so that the native test finds it.
 
 ## License
 

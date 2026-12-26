@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- Compile every vendored source of the effects
+
+Add the modulated delay of the chorus to the recipe
+Link the node packages of all recipes in a native test
+Run the native tests with dart test
+
 ## 1.1.0 - 2026-12-26
 
 ### Changed
@@ -34,6 +44,7 @@
 - Add the blog post of this change, in English and German
 
 - Bring the README to the README template, in English and German
+
 
 ## 0.1.0 - 2026-10-26
 

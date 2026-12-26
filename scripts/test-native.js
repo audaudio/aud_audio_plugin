@@ -25,6 +25,8 @@ const {
   pluginSrc,
   useVisualStudioLlvm,
   coreSources,
+  recipes,
+  recipesOf,
   packagesSource,
   run,
   packageSrcOf,
@@ -52,7 +54,9 @@ const bundleSources = coreSources(windows ? 'windows' : 'macos').filter((file) =
   path.basename(file).startsWith('aud_plugin_bundle'),
 );
 
-// The tests: the sources each covers, and whether it needs the graph engine.
+// The tests: the sources each covers, whether it needs the graph engine,
+// and the node packages its build registers; `packages: []` leaves the
+// graph's own nodes only. A package of the list needs a dev dependency.
 const tests = [
   { file: 'aud_plugin_bundle_test.cpp', sources: bundleSources },
   { file: 'aud_plugin_midi_test.cpp', sources: [source('aud_plugin_midi.cpp')] },
@@ -78,7 +82,7 @@ const tests = [
       source('aud_plugin_transport.cpp'),
     ],
     graph: true,
-    packages: true,
+    packages: [],
   },
   {
     file: 'aud_plugin_graph_test.cpp',
@@ -91,7 +95,13 @@ const tests = [
       source('aud_plugin_transport.cpp'),
     ],
     graph: true,
-    packages: true,
+    packages: [],
+  },
+  {
+    file: 'aud_plugin_packages_test.cpp',
+    sources: [],
+    graph: true,
+    packages: Object.keys(recipes),
   },
 ];
 
@@ -101,21 +111,51 @@ async function buildTest(test) {
   const compiler = compilerOf(options);
   const packageSrc = packageSrcOf(path.join(pluginRoot, '.dart_tool', 'package_config.json'));
   const dirs = { graph: packageSrc('aud_audio_graph'), core: packageSrc('aud_audio_core') };
+  const packageRecipes = recipesOf(test.packages ?? [], packageSrc);
   const flags = coreFlags(options, dirs, target);
-  const headers = headersHash([dirs.graph, dirs.core, pluginSrc, testDir]);
+  const headers = headersHash([
+    dirs.graph,
+    dirs.core,
+    pluginSrc,
+    testDir,
+    ...packageRecipes.flatMap((recipe) => recipe.includes),
+  ]);
   const files = [
     path.join(testDir, test.file),
     ...test.sources,
     ...(test.graph ? cppIn(dirs.graph) : []),
   ];
   if (test.packages) {
-    // A build without node packages: the graph's own nodes only.
-    const generated = path.join(buildDir, `packages-${hashOf(['none'])}.cpp`);
+    const generated = path.join(buildDir, `packages-${hashOf(test.packages)}.cpp`);
     fs.mkdirSync(buildDir, { recursive: true });
-    fs.writeFileSync(generated, packagesSource([]));
+    fs.writeFileSync(generated, packagesSource(packageRecipes));
     files.push(generated);
   }
   const objects = await compileAll(compiler, flags, files, buildDir, headers);
+  // Every package with the flags of its recipe, as a shell compiles it.
+  for (const recipe of packageRecipes) {
+    objects.push(
+      ...(await compileAll(
+        compiler,
+        [
+          ...flags,
+          ...recipe.includes.flatMap((dir) => ['-I', dir]),
+          ...recipe.defines.map((define) => `-D${define}`),
+          ...recipe.flags,
+        ],
+        recipe.sources,
+        path.join(buildDir, recipe.name),
+        headers,
+        recipe.cFlags ?? [],
+      )),
+    );
+  }
+  const libraries = [
+    ...new Set([
+      ...systemLibraries,
+      ...packageRecipes.flatMap((recipe) => recipe.libraries ?? []),
+    ]),
+  ];
   const binary = path.join(
     buildDir,
     `${path.basename(test.file, '.cpp')}-${hashOf(objects)}${windows ? '.exe' : ''}`,
@@ -127,7 +167,7 @@ async function buildTest(test) {
       binary,
       ...objects,
       ...frameworks.flatMap((framework) => ['-framework', framework]),
-      ...(windows ? ['-fuse-ld=lld', ...systemLibraries.map((library) => `-l${library}`)] : []),
+      ...(windows ? ['-fuse-ld=lld', ...libraries.map((library) => `-l${library}`)] : []),
     ]);
   }
   return binary;
