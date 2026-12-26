@@ -8,9 +8,7 @@
 - Let an editor change the graph of its instance
 - Tell editors the transport and play their MIDI at a time
 - Share a folder between an app and its plugins
-
-Assets and content are found at shared:<path>
-AudSharedFolder gives the app the same folder
+- Describe the graph session and version 4 of the protocol
 
 ## 1.0.0 - 2026-11-14
 
