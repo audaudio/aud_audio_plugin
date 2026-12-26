@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.2.0 - 2026-12-26
+
+### Changed
+
+- Record the input of a plugin
+- Let an editor play one node
+
 ## 1.1.1 - 2026-12-26
 
 ### Changed

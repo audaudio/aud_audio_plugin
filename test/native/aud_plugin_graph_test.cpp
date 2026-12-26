@@ -488,7 +488,20 @@ int main() {
   });
 
   group("presets", [] {
-    test("tell the editor and pass over nodes that are gone", [] {
+    test("tell the editor", [] {
+      Opened opened;
+      Editor editor(opened.engine);
+      editor.send(R"({"kind": "open"})");
+      editor.next("document");
+      editor.edit(1, added("two", 0.5, 1));
+      editor.next("result");
+      std::string error;
+      expectEqual(opened.engine.applyPreset(amplitude("loud", 1), &error), true);
+      expectEqual(nodesOf(editor.next("document")), 3u);
+      expectNear(opened.render(16), 1.5, 1e-6);
+    });
+
+    test("leave a graph alone that has lost one of their nodes", [] {
       Opened opened;
       Editor editor(opened.engine);
       editor.send(R"({"kind": "open"})");
@@ -505,9 +518,39 @@ int main() {
       std::string error;
       expectEqual(opened.engine.applyPreset(preset, &error), false);
       expectEqual(error.find("osc") != std::string::npos, true);
-      const Json document = editor.next("document");
-      expectEqual(nodesOf(document), 2u);
-      expectNear(opened.render(16), 0.25, 1e-6);
+      expectNear(opened.render(16), 0.5, 1e-6);
+      // Without edits the nodes of the bundle are there again.
+      expectEqual(opened.engine.restoreGraph("", &error, &preset), true);
+      expectNear(opened.render(16), 0.5, 1e-6);
+    });
+
+    test("reach the other nodes of an edited graph that lacks one", [] {
+      Opened opened;
+      Editor editor(opened.engine);
+      editor.edit(1, param("osc", "amplitude", 0.5));
+      editor.next("result");
+      // As in a project of a version that had no chorus yet
+      ShellPreset preset = amplitude("loud", 1);
+      preset.nodes.push_back(
+          {"chorus", R"({"schema": 1, "type": "aud.graph.mixer"})"});
+      std::string error;
+      expectEqual(opened.engine.applyPreset(preset, &error), false);
+      expectEqual(error.find("chorus") != std::string::npos, true);
+      expectNear(opened.render(16), 1, 1e-6);
+    });
+
+    test("leave an edited graph alone if a node refuses its part", [] {
+      Opened opened;
+      Editor editor(opened.engine);
+      editor.edit(1, param("osc", "amplitude", 0.5));
+      editor.next("result");
+      ShellPreset preset = amplitude("loud", 1);
+      preset.nodes.push_back(
+          {"out", R"({"schema": 1, "type": "aud.graph.oscillator"})"});
+      std::string error;
+      expectEqual(opened.engine.applyPreset(preset, &error), false);
+      expectEqual(error.find("out") != std::string::npos, true);
+      expectNear(opened.render(16), 0.5, 1e-6);
     });
   });
 
@@ -881,6 +924,31 @@ int main() {
       }
       editor.send(message(7, "tap", clear, R"(, "at": 0.5)"));
       refused(7, AUD_ERROR_INVALID_ARGUMENT);
+    });
+  });
+
+  group("midi", [] {
+    const auto midi = [](int id, const std::string& node,
+                         const std::string& bytes) {
+      return R"({"kind": "midi", "id": )" + std::to_string(id) +
+             R"(, "node": ")" + node + R"(", "bytes": )" + bytes + "}";
+    };
+    test("is refused if it is none", [=] {
+      Opened opened;
+      Editor editor(opened.engine);
+      editor.send(R"({"kind": "open"})");
+      const auto refused = [&](const std::string& message, int32_t code) {
+        editor.send(message);
+        const Json result = editor.next("result");
+        expectEqual(numberOf(result, "id"), 7.0);
+        expectEqual(numberOf(result, "code"), double(code));
+      };
+      for (const char* bad : {"[]", "[60, 60, 100]", "[248]", "[144, 60]",
+                              "[144, 128, 1]", "[144, 60, -1]", "[192, 1, 1]",
+                              "[144, 60, 1, 1]", "[144, 0.5, 1]", "1"}) {
+        refused(midi(7, "osc", bad), AUD_ERROR_INVALID_ARGUMENT);
+      }
+      refused(midi(7, "none", "[144, 60, 100]"), AUD_ERROR_NOT_FOUND);
     });
   });
 

@@ -14,6 +14,8 @@
 #include <utility>
 #include <vector>
 
+#include "aud_ump.h"
+
 #include "aud_plugin_bundle.hpp"
 
 namespace aud_plugin {
@@ -189,7 +191,10 @@ GraphSession::GraphSession(Engine& engine, Sender send)
 // .............................................................................
 GraphSession::~GraphSession() {
   // Behind every message that was received before.
-  engine_.run([this] { engine_.removeListener(this); });
+  engine_.run([this] {
+    endNotes();
+    engine_.removeListener(this);
+  });
 }
 
 // .............................................................................
@@ -270,6 +275,8 @@ void GraphSession::handle(const Json& message) {
     edit(message);
   } else if (kind->string == "message") {
     sendToNode(message);
+  } else if (kind->string == "midi") {
+    playNode(message);
   }
 }
 
@@ -369,6 +376,60 @@ void GraphSession::sendToNode(const Json& message) {
     refuse(message, result,
            "node " + node->string + " refused " + address->string);
   }
+}
+
+void GraphSession::playNode(const Json& message) {
+  const Json* node = message.find("node");
+  const Json* bytes = message.find("bytes");
+  uint32_t midi[3] = {0, 0, 0};
+  bool ok = node != nullptr && node->isString() && bytes != nullptr &&
+            bytes->isArray() && !bytes->array.empty() &&
+            bytes->array.size() <= 3;
+  for (size_t i = 0; ok && i < bytes->array.size(); ++i) {
+    const Json& byte = bytes->array[i];
+    const int64_t lowest = i == 0 ? 0x80 : 0;
+    const int64_t highest = i == 0 ? 0xEF : 0x7F;
+    ok = byte.isInteger() && byte.integer() >= lowest &&
+         byte.integer() <= highest;
+    if (ok) midi[i] = static_cast<uint32_t>(byte.integer());
+  }
+  const uint32_t status = midi[0] & 0xF0;
+  // Program change and channel pressure have one data byte.
+  if (!ok || bytes->array.size() != (status == 0xC0 || status == 0xD0 ? 2 : 3)) {
+    refuse(message, AUD_ERROR_INVALID_ARGUMENT, "not MIDI for a node");
+    return;
+  }
+  const int32_t handle = aud_host_node(engine_.host(), node->string.c_str());
+  if (handle < 0) {
+    refuse(message, handle, "unknown node " + node->string);
+    return;
+  }
+  const uint32_t word = aud_ump_midi1_word(0, midi[0], midi[1], midi[2]);
+  const AudEvent event = aud_event_ump(&word, 1, 0, 0);
+  const int32_t result =
+      aud_graph_send_event(engine_.graph(), handle, &event, nullptr, 0);
+  if (result < AUD_OK) {
+    refuse(message, result, "node " + node->string + " refused MIDI");
+    return;
+  }
+  const auto note = std::make_tuple(handle, midi[0] & 0x0F, midi[1]);
+  if (aud_ump_is_note_on(word, 0)) {
+    held_.insert(note);
+  } else if (aud_ump_is_note_off(word, 0)) {
+    held_.erase(note);
+  }
+}
+
+// Ends what the editor holds, e.g. because it is gone. A node that was removed
+// needs nothing: the graph has ended its notes.
+void GraphSession::endNotes() {
+  for (const auto& [node, channel, key] : held_) {
+    if (engine_.graph() == nullptr) break;
+    const uint32_t word = aud_ump_midi1_word(0, 0x80 | channel, key, 64);
+    const AudEvent event = aud_event_ump(&word, 1, 0, 0);
+    aud_graph_send_event(engine_.graph(), node, &event, nullptr, 0);
+  }
+  held_.clear();
 }
 
 void GraphSession::refuse(const Json& message, int32_t code,

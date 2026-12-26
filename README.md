@@ -73,6 +73,8 @@ final graph = await AudRemoteGraph.open(AudShellGraph.link(messages, send));
   graph while its view is open
 - `AudShellMidi` plays at such a sample position with `at`, and only at the
   host's MIDI output with `hostOnly`
+- `graph.sendMidi` plays one node alone, which neither the host nor another node
+  hears; what is held ends with the connection of the editor
 - `AudShellSettings` takes 4 MB; plugins before version 4 keep 256 KB
 - `AudSharedFolder.path` gives an app the folder its plugins find at
   `shared:<path>`
@@ -87,6 +89,8 @@ final graph = await AudRemoteGraph.open(AudShellGraph.link(messages, send));
 
 - The nodes behind the parameters a host shows can be connected otherwise by an
   edit but not removed
+- A graph an editor has changed takes a preset as a whole or not at all. It takes
+  none when nodes of the preset are gone and others are there
 - Edits may make a graph document 12 MB long; an edit that creates a node or
   sets a text is refused below `memoryReserveMB` of free memory on iOS
 - A project whose graph does not load, e.g. for a missing file, plays the graph
@@ -117,8 +121,9 @@ final graph = await AudRemoteGraph.open(AudShellGraph.link(messages, send));
   build (`aud_plugin_packages`). macOS, iOS and Windows.
 - **Build (`scripts/plugin-build.js`).** A Node module a shell's build tool
   requires through the package config: the core's sources, the recipes that
-  compile the node packages `aud_dsp_sampler`, `aud_dsp_effects` and
-  `aud_audio_script` from their sources (build-001), the generated
+  compile the node packages `aud_dsp_sampler`, `aud_dsp_effects`,
+  `aud_audio_script` and `aud_audio_file`, the recorder of a plugin with an
+  input, from their sources (build-001), the generated
   registration of the packages, flags, and a compile cache keyed by sources,
   flags and headers. A native test links the packages of all recipes, so
   that a source a recipe misses is found here.

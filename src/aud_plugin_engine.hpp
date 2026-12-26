@@ -36,6 +36,7 @@
 #include <functional>
 #include <map>
 #include <mutex>
+#include <set>
 #include <string>
 #include <thread>
 #include <vector>
@@ -379,6 +380,8 @@ class Engine {
   void dropRequestedPreset();
   bool restoreOnControl(const std::string& document, std::string* error);
   bool applyOnControl(const ShellPreset& preset, std::string* error);
+  bool takesPreset(const ShellPreset& preset, std::string* error);
+  bool hasOwnNodes();
   bool isEcho(const EngineParam& param, float plain);
   void forgetEchoes(uint32_t id);
   void park(uint32_t id, float value);
@@ -435,6 +438,8 @@ class Engine {
 
   // Edits of the graph (control thread only).
   std::string openedDocument_;
+  // The ids of its nodes.
+  std::set<std::string> openedNodes_;
   bool isEdited_ = false;
   // The document restoreGraph() refused last.
   std::string refusedDocument_;
