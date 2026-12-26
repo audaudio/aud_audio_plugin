@@ -1,15 +1,11 @@
 # Changelog
 
-## Unreleased
+## 1.2.0 - 2026-12-26
 
 ### Changed
 
 - Record the input of a plugin
 - Let an editor play one node
-
-End what the editor holds when it goes
-Take a preset as a whole or not at all once a graph is edited
-Count C sources that others include in the build cache
 
 ## 1.1.1 - 2026-12-26
 
@@ -51,7 +47,6 @@ Count C sources that others include in the build cache
 - Add the blog post of this change, in English and German
 
 - Bring the README to the README template, in English and German
-
 
 ## 0.1.0 - 2026-10-26
 
