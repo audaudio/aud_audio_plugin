@@ -488,7 +488,20 @@ int main() {
   });
 
   group("presets", [] {
-    test("tell the editor and pass over nodes that are gone", [] {
+    test("tell the editor", [] {
+      Opened opened;
+      Editor editor(opened.engine);
+      editor.send(R"({"kind": "open"})");
+      editor.next("document");
+      editor.edit(1, added("two", 0.5, 1));
+      editor.next("result");
+      std::string error;
+      expectEqual(opened.engine.applyPreset(amplitude("loud", 1), &error), true);
+      expectEqual(nodesOf(editor.next("document")), 3u);
+      expectNear(opened.render(16), 1.5, 1e-6);
+    });
+
+    test("leave a graph alone that has lost one of their nodes", [] {
       Opened opened;
       Editor editor(opened.engine);
       editor.send(R"({"kind": "open"})");
@@ -505,9 +518,10 @@ int main() {
       std::string error;
       expectEqual(opened.engine.applyPreset(preset, &error), false);
       expectEqual(error.find("osc") != std::string::npos, true);
-      const Json document = editor.next("document");
-      expectEqual(nodesOf(document), 2u);
-      expectNear(opened.render(16), 0.25, 1e-6);
+      expectNear(opened.render(16), 0.5, 1e-6);
+      // Without edits the nodes of the bundle are there again.
+      expectEqual(opened.engine.restoreGraph("", &error, &preset), true);
+      expectNear(opened.render(16), 0.5, 1e-6);
     });
   });
 

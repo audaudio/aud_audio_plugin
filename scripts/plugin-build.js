@@ -164,6 +164,27 @@ const recipes = {
       ],
     };
   },
+  // The recorder: it writes what the host sends into the plugin.
+  aud_audio_file: (src) => {
+    const third = path.join(src, 'third_party');
+    const flac = path.join(third, 'libflac');
+    return {
+      sources: [
+        ...cppIn(src),
+        ...listIn(flac, 'SOURCES.txt'),
+        // libFLAC opens files by UTF-8 names through it on Windows.
+        ...(windows
+          ? [path.join(flac, 'src', 'share', 'win_utf8_io', 'win_utf8_io.c')]
+          : []),
+      ],
+      includes: [src, path.join(src, 'config'), ...listIn(flac, 'INCLUDES.txt')],
+      defines: ['HAVE_CONFIG_H', 'FLAC__NO_DLL', '_USE_MATH_DEFINES'],
+      flags: [],
+      cFlags: ['-w'],
+      register: 'aud_audio_file_register',
+      notices: [path.join(third, 'NOTICES.md')],
+    };
+  },
 };
 
 // The recipes of the packages `names`, in their order, with their names;

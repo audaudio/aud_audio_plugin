@@ -121,8 +121,9 @@ final graph = await AudRemoteGraph.open(AudShellGraph.link(messages, send));
   Node-Pakete eines Builds (`aud_plugin_packages`). macOS, iOS und Windows.
 - **Build (`scripts/plugin-build.js`).** Ein Node-Modul, das das Build-Tool
   einer Shell über die Package-Config lädt: die Quellen des Kerns, die
-  Rezepte, die die Node-Pakete `aud_dsp_sampler`, `aud_dsp_effects` und
-  `aud_audio_script` aus ihren Quellen kompilieren (build-001), die
+  Rezepte, die die Node-Pakete `aud_dsp_sampler`, `aud_dsp_effects`,
+  `aud_audio_script` und `aud_audio_file`, den Rekorder eines Plugins mit
+  Eingang, aus ihren Quellen kompilieren (build-001), die
   generierte Registrierung der Pakete, Flags und ein Compile-Cache, der von
   Quellen, Flags und Headern abhängt. Ein nativer Test linkt die Pakete
   aller Rezepte, sodass eine Quelle, die einem Rezept fehlt, hier auffällt.

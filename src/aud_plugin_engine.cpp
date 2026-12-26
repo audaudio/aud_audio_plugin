@@ -257,6 +257,18 @@ bool Engine::applyPreset(const ShellPreset& preset, std::string* error) {
 
 bool Engine::applyOnControl(const ShellPreset& preset, std::string* error) {
   if (host_ == nullptr) return false;
+  // An editor has made another sound of the graph when a node of the preset is
+  // gone. The nodes that are left, e.g. an effect, belong to that sound now.
+  if (isEdited_) {
+    for (const auto& [node, json] : preset.nodes) {
+      if (aud_host_node(host_, node.c_str()) >= 0) continue;
+      if (error != nullptr) {
+        *error = "preset " + preset.id + ": an editor has removed node " + node +
+                 ", the graph stays as it is";
+      }
+      return false;
+    }
+  }
   bool ok = true;
   for (const auto& [node, json] : preset.nodes) {
     const int32_t result =

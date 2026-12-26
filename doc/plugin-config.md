@@ -17,7 +17,8 @@ format, e.g. its identity, to `plugin.json` and reads them itself.
   // The node packages compiled into the plugin and registered with its
   // graph, in this order (scripts/plugin-build.js has a recipe for each);
   // the graph's own nodes are always there.
-  "packages": ["aud_dsp_sampler", "aud_dsp_effects", "aud_audio_script"],
+  "packages": ["aud_dsp_sampler", "aud_dsp_effects", "aud_audio_script",
+               "aud_audio_file"],
   // The graph document and the presets, next to this file.
   "document": "document.json",
   "presets": "presets.json",
@@ -40,7 +41,8 @@ format, e.g. its identity, to `plugin.json` and reads them itself.
     "app:com.audanika:Contents/Resources/content/sfz"
   ],
   // 1 for an audio input; the document then has "inputChannels": [2]. 0 by
-  // default.
+  // default. A project saved before the plugin had one still loads. With the
+  // package aud_audio_file an editor can record it.
   "inputs": 0,
   // The memory in MB an edit of the graph leaves free on iOS; 64 by default.
   "memoryReserveMB": 64,

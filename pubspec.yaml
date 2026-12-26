@@ -23,6 +23,11 @@ dependencies:
 dev_dependencies:
   # The node packages with a recipe in scripts/plugin-build.js, which
   # scripts/test-native.js compiles and links.
+  aud_audio_file:
+    git:
+      url: git@github.com:audaudio/aud_audio_file.git
+      tag_pattern: "{{version}}"
+    version: ^1.2.1
   aud_audio_script:
     git:
       url: git@github.com:audaudio/aud_audio_script.git

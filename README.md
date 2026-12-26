@@ -117,8 +117,9 @@ final graph = await AudRemoteGraph.open(AudShellGraph.link(messages, send));
   build (`aud_plugin_packages`). macOS, iOS and Windows.
 - **Build (`scripts/plugin-build.js`).** A Node module a shell's build tool
   requires through the package config: the core's sources, the recipes that
-  compile the node packages `aud_dsp_sampler`, `aud_dsp_effects` and
-  `aud_audio_script` from their sources (build-001), the generated
+  compile the node packages `aud_dsp_sampler`, `aud_dsp_effects`,
+  `aud_audio_script` and `aud_audio_file`, the recorder of a plugin with an
+  input, from their sources (build-001), the generated
   registration of the packages, flags, and a compile cache keyed by sources,
   flags and headers. A native test links the packages of all recipes, so
   that a source a recipe misses is found here.

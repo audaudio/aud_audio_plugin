@@ -98,6 +98,19 @@ const tests = [
     packages: [],
   },
   {
+    file: 'aud_plugin_recorder_test.cpp',
+    sources: [
+      ...bundleSources,
+      source('aud_plugin_engine.cpp'),
+      source('aud_plugin_graph.cpp'),
+      source('aud_plugin_settings.cpp'),
+      source('aud_plugin_sync.cpp'),
+      source('aud_plugin_transport.cpp'),
+    ],
+    graph: true,
+    packages: ['aud_audio_file'],
+  },
+  {
     file: 'aud_plugin_packages_test.cpp',
     sources: [],
     graph: true,

@@ -49,7 +49,8 @@ int main() {
       expectEqual(registerPackages(graph.graph, &error), true);
       expectEqual(error, "");
       for (const char* type : {"aud.sampler.sfz", "aud.effects.chorus",
-                               "aud.effects.freeverb", "aud.script.modulator"}) {
+                               "aud.effects.freeverb", "aud.script.modulator",
+                               "aud.file.recorder"}) {
         const bool found =
             aud_graph_node_type_by_id(graph.graph, type) != nullptr;
         expectEqual(std::string(type) + (found ? "" : " is missing"), type);
