@@ -45,20 +45,16 @@ packages:
   aud_audio_graph:
     dependency: "direct main"
     description:
-      path: "."
-      resolved-ref: "8ef9e371c56839306f67a536ff5b0be7b5445709"
-      tag-pattern: "{{version}}"
-      url: "git@github.com:audaudio/aud_audio_graph.git"
-    source: git
+      path: "../aud_audio_graph"
+      relative: true
+    source: path
     version: "1.3.0"
   aud_audio_script:
     dependency: "direct dev"
     description:
-      path: "."
-      resolved-ref: a34ee92c6a9f4c7d14c91fde7910e7ead299eb12
-      tag-pattern: "{{version}}"
-      url: "git@github.com:audaudio/aud_audio_script.git"
-    source: git
+      path: "../aud_audio_script"
+      relative: true
+    source: path
     version: "1.0.1"
   aud_dsp_effects:
     dependency: "direct dev"
