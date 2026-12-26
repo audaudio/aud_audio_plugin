@@ -1,0 +1,513 @@
+// @license
+// Copyright (c) Audanika. All Rights Reserved.
+//
+// Use of this source code is governed by terms that can be
+// found in the LICENSE file in the root of this package.
+
+// The graph in the hands of an editor (aud_plugin_graph.hpp): everything goes
+// through the text of the protocol, as an editor in another process sends and
+// reads it.
+
+#include "aud_plugin_graph.hpp"
+
+#include <chrono>
+#include <cmath>
+#include <functional>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include "aud_plugin_harness.hpp"
+
+using namespace aud_plugin;
+using aud::Json;
+using aud_plugin_test::expectEqual;
+using aud_plugin_test::expectNear;
+using aud_plugin_test::group;
+using aud_plugin_test::test;
+
+namespace {
+
+// A square wave, whose level is its amplitude, into a mixer.
+const char* const kDocument = R"({
+  "schema": 1,
+  "outputChannels": [2],
+  "nodes": [
+    { "id": "osc", "type": "aud.graph.oscillator",
+      "preset": { "schema": 1, "type": "aud.graph.oscillator",
+                  "params": { "amplitude": 0.25, "waveform": 2 } } },
+    { "id": "out", "type": "aud.graph.mixer",
+      "inputChannels": [2, 2, 2, 2, 2, 2, 2, 2], "outputChannels": [2] }
+  ],
+  "connections": [
+    { "from": "osc", "to": "out" },
+    { "from": "out", "to": "graph" }
+  ]
+})";
+
+constexpr uint32_t kFrames = 256;
+
+// An oscillator `id` of `amplitude` at input `bus` of the mixer.
+std::string added(const std::string& id, double amplitude, int bus) {
+  return R"({"op": "create", "node": {"id": ")" + id +
+         R"(", "type": "aud.graph.oscillator", "preset": {"schema": 1,
+         "type": "aud.graph.oscillator", "params": {"waveform": 2,
+         "amplitude": )" +
+         std::to_string(amplitude) + R"(}}}}, {"op": "connect", "from": ")" +
+         id + R"(", "to": "out", "toBus": )" + std::to_string(bus) + "}";
+}
+
+std::string param(const std::string& node, const std::string& id, double value) {
+  return R"({"op": "param", "node": ")" + node + R"(", "param": ")" + id +
+         R"(", "value": )" + std::to_string(value) + "}";
+}
+
+// The far end of a session: sends text, and keeps what it hears.
+struct Editor {
+  explicit Editor(Engine& engine)
+      : session(engine, [this](Json message) {
+          // Over the wire and back.
+          std::string text;
+          aud::writeJson(message, 0, &text);
+          Json read;
+          aud::parseJson(text.data(), text.size(), &read, nullptr);
+          std::lock_guard<std::mutex> lock(mutex);
+          heard.push_back(std::move(read));
+        }) {}
+
+  void send(const std::string& text) {
+    Json message;
+    std::string error;
+    if (!aud::parseJson(text.data(), text.size(), &message, &error)) {
+      aud_plugin_test::fail(error + ": " + text, __FILE__, __LINE__);
+    }
+    session.receive(std::move(message));
+  }
+
+  void edit(int id, const std::string& edits) {
+    send(R"({"kind": "edit", "id": )" + std::to_string(id) +
+         R"(, "edits": [)" + edits + "]}");
+  }
+
+  // Waits for the next message of `kind` and takes it with all before it;
+  // null after two seconds. `meanwhile` runs between two looks.
+  Json next(const std::string& kind,
+            const std::function<void()>& meanwhile = nullptr) {
+    for (int i = 0; i < 1000; ++i) {
+      if (meanwhile) meanwhile();
+      {
+        std::lock_guard<std::mutex> lock(mutex);
+        for (size_t k = 0; k < heard.size(); ++k) {
+          if (heard[k].find("kind")->string != kind) continue;
+          Json found = heard[k];
+          heard.erase(heard.begin(), heard.begin() + static_cast<long>(k) + 1);
+          return found;
+        }
+      }
+      std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    aud_plugin_test::fail("no " + kind + " arrived", __FILE__, __LINE__);
+    return Json::ofObject();
+  }
+
+  size_t count() {
+    std::lock_guard<std::mutex> lock(mutex);
+    return heard.size();
+  }
+
+  std::mutex mutex;
+  std::vector<Json> heard;
+  GraphSession session;
+};
+
+struct Opened {
+  Opened() {
+    std::string error;
+    if (!engine.open(kDocument, "", 48000, kFrames, &error) ||
+        !engine.setActive(true)) {
+      aud_plugin_test::fail("open: " + error, __FILE__, __LINE__);
+    }
+    render(8);
+  }
+
+  // Renders blocks and returns the level of the last one.
+  float render(int blocks) {
+    std::vector<float> left(kFrames), right(kFrames);
+    float* outputs[] = {left.data(), right.data()};
+    for (int i = 0; i < blocks; ++i) {
+      EngineBlock block;
+      block.outputs = outputs;
+      block.channels = 2;
+      block.frames = kFrames;
+      engine.render(block);
+    }
+    float peak = 0;
+    for (const float sample : left) peak = std::max(peak, std::fabs(sample));
+    return peak;
+  }
+
+  Engine engine;
+};
+
+double numberOf(const Json& json, const char* key) {
+  const Json* value = json.find(key);
+  return value != nullptr && value->isNumber() ? value->number : -9999;
+}
+
+std::string textOf(const Json& json, const char* key) {
+  const Json* value = json.find(key);
+  return value != nullptr && value->isString() ? value->string : "";
+}
+
+size_t nodesOf(const Json& document) {
+  const Json* content = document.find("document");
+  return content == nullptr ? 0 : content->find("nodes")->array.size();
+}
+
+}  // namespace
+
+int main() {
+  group("open", [] {
+    test("answers with the document and the node types", [] {
+      Opened opened;
+      Editor editor(opened.engine);
+      editor.send(R"({"kind": "open"})");
+      const Json document = editor.next("document");
+      expectEqual(textOf(document, "type"), std::string("graph"));
+      expectEqual(nodesOf(document), 2u);
+      expectEqual(numberOf(document, "revision") >= 1, true);
+      const Json* types = document.find("types");
+      expectEqual(types != nullptr && types->array.size() >= 7, true);
+    });
+    test("an editor that opened nothing hears nothing", [] {
+      Opened opened;
+      Editor silent(opened.engine);
+      Editor editor(opened.engine);
+      editor.send(R"({"kind": "open"})");
+      editor.edit(1, added("two", 0.5, 1));
+      editor.next("adopted", [&] { opened.render(1); });
+      expectEqual(silent.count(), 0u);
+    });
+    test("an unknown kind is passed over", [] {
+      Opened opened;
+      Editor editor(opened.engine);
+      editor.send(R"({"kind": "dance"})");
+      editor.send("{}");
+      editor.send(R"({"kind": "open"})");
+      editor.next("document");
+      expectEqual(editor.count(), 0u);
+    });
+  });
+
+  group("edit", [] {
+    test("changes the graph and reports the adoption", [] {
+      Opened opened;
+      expectNear(opened.render(1), 0.25, 1e-6);
+      Editor editor(opened.engine);
+      editor.send(R"({"kind": "open"})");
+      const double before = numberOf(editor.next("document"), "revision");
+      editor.edit(7, added("two", 0.5, 1));
+      const Json result = editor.next("result");
+      expectEqual(numberOf(result, "id"), 7.0);
+      expectEqual(numberOf(result, "revision") > before, true);
+      expectEqual(result.find("code") == nullptr, true);
+      // Nothing is adopted before a block renders.
+      std::this_thread::sleep_for(std::chrono::milliseconds(50));
+      expectEqual(editor.count(), 0u);
+      const Json adopted = editor.next("adopted", [&] { opened.render(1); });
+      expectEqual(numberOf(adopted, "revision"), numberOf(result, "revision"));
+      expectNear(opened.render(8), 0.75, 1e-6);
+      editor.edit(8, R"({"op": "remove", "node": "osc"})");
+      editor.next("result");
+      expectNear(opened.render(8), 0.5, 1e-6);
+      // What the host still sends for the parameter of a removed node is
+      // forgotten.
+      const uint32_t gone = aud_host_param_id("osc", "amplitude");
+      opened.engine.setParam(gone, 0.125f);
+      expectEqual(opened.engine.value(gone), 0.0f);
+    });
+    test("refuses what does not fit and leaves the graph", [] {
+      Opened opened;
+      Editor editor(opened.engine);
+      editor.edit(1, added("two", 0.5, 1) + R"(, {"op": "remove", "node": "x"})");
+      const Json result = editor.next("result");
+      expectEqual(numberOf(result, "code"), double(AUD_ERROR_NOT_FOUND));
+      expectEqual(textOf(result, "message"),
+                  std::string("edit 2: unknown node x"));
+      expectEqual(result.find("revision") == nullptr, true);
+      editor.send(R"({"kind": "edit", "id": 2})");
+      expectEqual(numberOf(editor.next("result"), "code"),
+                  double(AUD_ERROR_INVALID_ARGUMENT));
+      editor.send(R"({"kind": "edit", "id": 3, "edits": {}})");
+      expectEqual(numberOf(editor.next("result"), "code"),
+                  double(AUD_ERROR_INVALID_ARGUMENT));
+      expectNear(opened.render(8), 0.25, 1e-6);
+    });
+    test("names the values a full queue refuses", [] {
+      Opened opened;
+      Editor editor(opened.engine);
+      std::string edits = added("two", 0.5, 1);
+      for (int i = 0; i < 1030; ++i) {
+        edits += ", " + param("out", "master", i % 2 == 0 ? 0.5 : 1);
+      }
+      editor.edit(1, edits);
+      const Json result = editor.next("result");
+      expectEqual(numberOf(result, "code"), double(AUD_ERROR_QUEUE_FULL));
+      expectEqual(numberOf(result, "revision") > 0, true);
+      const Json* refused = result.find("refused");
+      expectEqual(refused != nullptr && !refused->array.empty(), true);
+      if (refused == nullptr || refused->array.empty()) return;
+      expectEqual(refused->array.back().number, 1031.0);
+      // The node is in all the same.
+      expectEqual(opened.render(8) > 0.3f, true);
+    });
+    test("tells the other editors, and the shell", [] {
+      Opened opened;
+      int edited = 0;
+      std::vector<std::pair<uint32_t, float>> set;
+      ShellParam master;
+      master.node = "out";
+      master.param = "master";
+      master.id = aud_host_param_id("out", "master");
+      opened.engine.setEditObserver(
+          {master}, {[&] { edited += 1; },
+                     [&](uint32_t id, float value) { set.push_back({id, value}); }});
+      Editor editor(opened.engine);
+      Editor other(opened.engine);
+      editor.send(R"({"kind": "open"})");
+      other.send(R"({"kind": "open"})");
+      other.next("document");
+      editor.edit(1, added("two", 0.5, 1) + ", " + param("out", "master", 0.5) +
+                         ", " + param("osc", "amplitude", 0.5));
+      const Json document = other.next("document");
+      expectEqual(nodesOf(document), 3u);
+      expectEqual(document.find("types") == nullptr, true);
+      editor.next("result");
+      opened.engine.run([] {});
+      expectEqual(edited, 1);
+      expectEqual(set.size(), size_t(1));
+      expectEqual(set[0].first, master.id);
+      expectNear(set[0].second, 0.5, 1e-6);
+      // Its node stays; it can be connected otherwise.
+      editor.edit(2, R"({"op": "remove", "node": "out"})");
+      const Json result = editor.next("result");
+      expectEqual(numberOf(result, "code"), double(AUD_ERROR_UNSUPPORTED));
+      editor.edit(3, R"({"op": "disconnect", "from": "osc", "to": "out"})");
+      expectEqual(editor.next("result").find("code") == nullptr, true);
+      expectEqual(edited, 2);
+    });
+    test("keeps the reserve of memory free", [] {
+      Opened opened;
+      int64_t left = 100 << 20;
+      opened.engine.setMemoryGuard([&] { return left; }, 64 << 20);
+      Editor editor(opened.engine);
+      editor.edit(1, added("two", 0.5, 1));
+      expectEqual(editor.next("result").find("code") == nullptr, true);
+      opened.engine.run([&] { left = 60 << 20; });
+      editor.edit(2, added("three", 0.5, 2));
+      const Json result = editor.next("result");
+      expectEqual(numberOf(result, "code"), double(AUD_ERROR_OUT_OF_MEMORY));
+      expectEqual(textOf(result, "message").find("60 MB") != std::string::npos,
+                  true);
+      // What frees memory or takes none passes.
+      editor.edit(3, param("two", "amplitude", 0.25) +
+                         R"(, {"op": "remove", "node": "osc"})");
+      expectEqual(editor.next("result").find("code") == nullptr, true);
+      expectNear(opened.render(8), 0.25, 1e-6);
+      // No limit at all, as on a Mac.
+      opened.engine.setMemoryGuard([] { return int64_t{-1}; }, 64 << 20);
+      editor.edit(4, added("four", 0.5, 3));
+      expectEqual(editor.next("result").find("code") == nullptr, true);
+    });
+    test("while a thread renders", [] {
+      Opened opened;
+      Editor editor(opened.engine);
+      editor.send(R"({"kind": "open"})");
+      std::atomic<bool> stop{false};
+      std::thread audio([&] {
+        while (!stop) {
+          opened.render(1);
+          std::this_thread::sleep_for(std::chrono::microseconds(200));
+        }
+      });
+      double last = 0;
+      for (int i = 0; i < 100; ++i) {
+        const std::string id = "n" + std::to_string(i % 5);
+        editor.edit(i, i % 10 < 5 ? added(id, 0.0625, 1 + i % 5)
+                                  : R"({"op": "remove", "node": ")" + id + R"("})");
+        const Json result = editor.next("result");
+        expectEqual(result.find("code") == nullptr, true);
+        last = numberOf(result, "revision");
+      }
+      double adopted = 0;
+      while (adopted < last) {
+        const double revision = numberOf(editor.next("adopted"), "revision");
+        if (revision <= adopted) break;
+        adopted = revision;
+      }
+      // Freeing a node that faded out is a revision of its own.
+      expectEqual(adopted >= last, true);
+      stop = true;
+      audio.join();
+    });
+  });
+
+  group("presets", [] {
+    test("tell the editor and pass over nodes that are gone", [] {
+      Opened opened;
+      Editor editor(opened.engine);
+      editor.send(R"({"kind": "open"})");
+      editor.next("document");
+      editor.edit(1, added("two", 0.5, 1) + R"(, {"op": "remove", "node": "osc"})");
+      editor.next("result");
+      ShellPreset preset;
+      preset.id = "quiet";
+      preset.nodes = {
+          {"osc", R"({"schema": 1, "type": "aud.graph.oscillator",
+                      "params": {"amplitude": 1}})"},
+          {"out", R"({"schema": 1, "type": "aud.graph.mixer",
+                      "params": {"master": 0.5}})"}};
+      std::string error;
+      expectEqual(opened.engine.applyPreset(preset, &error), false);
+      expectEqual(error.find("osc") != std::string::npos, true);
+      const Json document = editor.next("document");
+      expectEqual(nodesOf(document), 2u);
+      expectNear(opened.render(16), 0.25, 1e-6);
+    });
+  });
+
+  group("the state of an instance", [] {
+    test("is the document of an edited graph, and only of one", [] {
+      Opened opened;
+      expectEqual(opened.engine.editedGraph(), std::string());
+      Editor editor(opened.engine);
+      editor.edit(1, "");
+      editor.next("result");
+      expectEqual(opened.engine.editedGraph(), std::string());
+      editor.edit(2, added("two", 0.5, 1));
+      editor.next("result");
+      const std::string document = opened.engine.editedGraph();
+      expectEqual(document.empty(), false);
+      // Another instance plays it without an editor.
+      Opened other;
+      std::string error;
+      expectEqual(other.engine.restoreGraph(document, &error), true);
+      expectNear(other.render(8), 0.75, 1e-6);
+      expectEqual(other.engine.editedGraph(), document);
+      // A state without a document brings the one of the bundle back.
+      expectEqual(other.engine.restoreGraph("", &error), true);
+      expectNear(other.render(8), 0.25, 1e-6);
+      expectEqual(other.engine.editedGraph(), std::string());
+    });
+    test("tells the editor", [] {
+      Opened opened;
+      Editor editor(opened.engine);
+      editor.edit(1, added("two", 0.5, 1));
+      editor.next("result");
+      editor.send(R"({"kind": "open"})");
+      expectEqual(nodesOf(editor.next("document")), 3u);
+      std::string error;
+      expectEqual(opened.engine.restoreGraph("", &error), true);
+      expectEqual(nodesOf(editor.next("document")), 2u);
+    });
+    test("is refused when it does not load or lacks what the host sees", [] {
+      Opened opened;
+      ShellParam master;
+      master.node = "out";
+      master.param = "master";
+      master.id = aud_host_param_id("out", "master");
+      opened.engine.setEditObserver({master}, {});
+      std::string error;
+      expectEqual(opened.engine.restoreGraph("{}", &error), false);
+      expectEqual(error.empty(), false);
+      const std::string none =
+          R"({"schema": 1, "outputChannels": [2], "nodes": []})";
+      error.clear();
+      expectEqual(opened.engine.restoreGraph(none, &error), false);
+      expectEqual(error.find("node out") != std::string::npos, true);
+      expectNear(opened.render(8), 0.25, 1e-6);
+      expectEqual(opened.engine.editedGraph(), std::string());
+    });
+  });
+
+  group("input", [] {
+    test("reaches the graph, and is silence without a buffer", [] {
+      Engine engine;
+      std::string error;
+      const char* const document = R"({"schema": 1, "inputChannels": [2],
+          "outputChannels": [2], "nodes": [],
+          "connections": [{"from": "graph", "to": "graph"}]})";
+      expectEqual(engine.open(document, "", 48000, kFrames, &error, 1), true);
+      engine.setActive(true);
+      std::vector<float> left(kFrames), right(kFrames);
+      std::vector<float> quarter(kFrames, 0.25f), half(kFrames, 0.5f);
+      const float* inputs[] = {quarter.data(), half.data()};
+      float* outputs[] = {left.data(), right.data()};
+      EngineBlock block;
+      block.outputs = outputs;
+      block.inputs = inputs;
+      block.channels = 2;
+      block.frames = kFrames;
+      for (int i = 0; i < 8; ++i) engine.render(block);
+      expectNear(left[kFrames - 1], 0.25, 1e-6);
+      expectNear(right[kFrames - 1], 0.5, 1e-6);
+      block.inputs = nullptr;
+      engine.render(block);
+      expectNear(left[kFrames - 1], 0, 1e-6);
+    });
+  });
+
+  group("messages", [] {
+    test("go to a node and come back from it", [] {
+      Opened opened;
+      Editor editor(opened.engine);
+      editor.send(R"({"kind": "open"})");
+      editor.edit(1, R"({"op": "create", "node": {"id": "tap",
+          "type": "aud.graph.tap"}}, {"op": "connect", "from": "osc",
+          "to": "tap"}, {"op": "param", "node": "tap", "param": "interval",
+          "value": 0.02})");
+      expectEqual(editor.next("result").find("code") == nullptr, true);
+      const Json levels = editor.next("message", [&] { opened.render(4); });
+      expectEqual(textOf(levels, "node"), std::string("tap"));
+      expectEqual(textOf(*levels.find("message"), "address"),
+                  std::string("/levels"));
+      const auto& arguments = levels.find("message")->find("arguments")->array;
+      expectEqual(!arguments.empty() && arguments[0].isObject(), true);
+      expectEqual(numberOf(levels, "samplePosition") > 0, true);
+      // A message that is taken is not answered, one that is refused is.
+      const auto message = [](int id, const std::string& node,
+                              const std::string& content,
+                              const std::string& more = "") {
+        return R"({"kind": "message", "id": )" + std::to_string(id) +
+               R"(, "node": ")" + node + R"(", "message": )" + content + more +
+               "}";
+      };
+      const std::string clear = R"({"address": "/clear", "arguments": []})";
+      editor.send(message(2, "tap", clear, R"(, "at": 100000, "event": 3)"));
+      editor.send(message(3, "tap", R"({"address": "/all", "arguments": [
+          true, false, null, {"i": 1}, {"i": 5000000000}, {"h": 2}, {"f": 0.5},
+          {"s": "text"}, {"b": "AAEC"}, {"I": true}]})"));
+      editor.send(message(4, "none", clear));
+      const auto refused = [&](int id, int32_t code) {
+        const Json result = editor.next("result");
+        expectEqual(numberOf(result, "id"), double(id));
+        expectEqual(numberOf(result, "code"), double(code));
+      };
+      refused(4, AUD_ERROR_NOT_FOUND);
+      editor.send(message(5, "osc", clear));
+      refused(5, AUD_ERROR_UNSUPPORTED);
+      for (const char* bad : {R"({"arguments": []})",
+                              R"({"address": "/x", "arguments": 1})",
+                              R"({"address": "/x", "arguments": [{"t": 1}]})",
+                              R"({"address": "/x", "arguments": [7]})"}) {
+        editor.send(message(6, "tap", bad));
+        refused(6, AUD_ERROR_INVALID_ARGUMENT);
+      }
+      editor.send(message(7, "tap", clear, R"(, "at": 0.5)"));
+      refused(7, AUD_ERROR_INVALID_ARGUMENT);
+    });
+  });
+
+  return aud_plugin_test::finish();
+}

@@ -57,6 +57,9 @@ struct Settings {
   std::vector<std::string> content;
   // The voice budget of the samplers; 0 lifts it.
   int32_t voiceBudget = 0;
+  // The memory in MB an edit of the graph leaves free where a process may
+  // take only so much, as an extension of iOS.
+  int32_t memoryReserveMB = 64;
   // Whether the transport runs on while the host is stopped.
   bool freeRunningTransport = true;
   std::vector<ShellParam> params;
@@ -72,6 +75,9 @@ struct Settings {
   double editorHeight = 640;
   double editorMinWidth = 768;
   double editorMinHeight = 480;
+  // The audio inputs of the plugin, 0 or 1; with one the document has an input
+  // bus of two channels.
+  uint32_t inputs = 0;
   // The graph document as JSON text.
   std::string document;
   std::vector<ShellPreset> presets;
@@ -100,12 +106,16 @@ bool parseSettings(const std::string& config, const std::string& document,
 // The state of an instance as a host's project keeps it: the preset by id, the
 // plain values of the graph parameters by stable id, the values of the
 // controls by id and the settings of the editor as the editor wrote them
-// - never a path of the machine.
+// - never a path of the machine. Once an editor changed the graph, the state
+// holds its document as well, with the preset named but no longer needed.
 struct ShellState {
   std::string preset;
   std::vector<std::pair<uint32_t, float>> params;
   std::vector<std::pair<std::string, double>> controls;
   std::string editor;
+  // The graph document as JSON text (aud_host_save); empty for that of the
+  // bundle.
+  std::string document;
 };
 
 // #############################################################################
@@ -114,7 +124,8 @@ struct ShellState {
 constexpr size_t kMaxEditorSettings = 256 * 1024;
 
 // #############################################################################
-// The state as JSON text.
+// The state as JSON text: of schema 1, which every version of the shells reads,
+// or of schema 2 with a document.
 std::string encodeState(const ShellState& state);
 
 // #############################################################################

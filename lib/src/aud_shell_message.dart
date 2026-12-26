@@ -4,12 +4,16 @@
 // Use of this source code is governed by terms that can be
 // found in the LICENSE file in the root of this package.
 
+import 'dart:async';
+
 import 'package:aud_audio_core/aud_audio_core.dart';
+import 'package:aud_audio_graph/aud_audio_graph.dart';
 
 /// The version of the shell protocol that [AudShellHello] and
 /// [AudShellWelcome] carry. Version 3 adds the editor's
-/// settings: [AudShellSettings] and [AudShellWelcome.settings].
-const int audShellProtocolVersion = 3;
+/// settings: [AudShellSettings] and [AudShellWelcome.settings]. Version 4 adds
+/// the graph of the instance: [AudShellGraph].
+const int audShellProtocolVersion = 4;
 
 // #############################################################################
 /// A message of the shell protocol between a plugin shell and its editor:
@@ -35,6 +39,7 @@ sealed class AudShellMessage {
         'selectPreset' => AudShellSelectPreset.fromJson(json),
         'midi' => AudShellMidi.fromJson(json),
         'settings' => AudShellSettings.fromJson(json),
+        'graph' => AudShellGraph.fromJson(json),
         'show' => AudShellShow(instance: _instance(json)),
         'hide' => AudShellHide(instance: _instance(json)),
         'remove' => AudShellRemove(instance: _instance(json)),
@@ -369,6 +374,69 @@ final class AudShellSettings extends AudShellMessage {
     'type': 'settings',
     'instance': instance,
     'settings': settings,
+  };
+}
+
+// #############################################################################
+/// The graph of the instance, in both directions (version 4): what an
+/// [AudRemoteGraph] and the plugin say to each other. [link] makes the way
+/// between them, so an editor changes the graph that sounds in the host with
+/// the calls an app uses on its own graph:
+///
+/// ```dart
+/// if (welcome.version >= AudShellGraph.sinceVersion) {
+///   final link = AudShellGraph.link(messages, send);
+///   final graph = await AudRemoteGraph.open(link);
+/// }
+/// ```
+///
+/// A plugin of an older version does not answer, so an editor opens the graph
+/// only when the welcome names version [sinceVersion] or a later one. The
+/// plugin sends the message only to an editor that opened the graph.
+///
+/// The nodes behind the parameters the host shows can be connected otherwise
+/// but not removed.
+final class AudShellGraph extends AudShellMessage {
+  /// Creates the message with its [body].
+  const AudShellGraph(this.body, {super.instance});
+
+  /// A message from [toJson].
+  factory AudShellGraph.fromJson(Map<String, Object?> json) {
+    if (json['kind'] is! String) {
+      throw FormatException('A graph message needs a kind', json);
+    }
+    return AudShellGraph({
+      for (final MapEntry(:key, :value) in json.entries)
+        if (key != 'type' && key != 'instance') key: value,
+    }, instance: _instance(json));
+  }
+
+  /// The first version of the protocol with this message.
+  static const int sinceVersion = 4;
+
+  /// The `kind` of the message and its fields.
+  final Map<String, Object?> body;
+
+  /// The link to the graph of [instance] over the connection of an editor:
+  /// it hears the graph messages of [messages] and sends with [send].
+  static AudGraphLink link(
+    Stream<AudShellMessage> messages,
+    void Function(AudShellMessage message) send, {
+    int instance = 0,
+  }) => AudGraphLink(
+    send: (json) => send(AudShellGraph(json, instance: instance)),
+    received: messages
+        .where(
+          (message) => message is AudShellGraph && message.instance == instance,
+        )
+        .map((message) => (message as AudShellGraph).body),
+  );
+
+  @override
+  Map<String, Object?> toJson() => {
+    ...body,
+    'type': 'graph',
+    'instance': instance,
   };
 }
 

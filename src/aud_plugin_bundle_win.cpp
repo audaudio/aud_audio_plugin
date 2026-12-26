@@ -115,4 +115,7 @@ void systemLog(bool error, const std::string& message) {
 // #############################################################################
 long processId() { return static_cast<long>(GetCurrentProcessId()); }
 
+// #############################################################################
+int64_t availableMemory() { return -1; }
+
 }  // namespace aud_plugin

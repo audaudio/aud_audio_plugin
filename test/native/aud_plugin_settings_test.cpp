@@ -23,7 +23,7 @@ namespace {
 const char* const kConfig = R"({
   "schema": 1, "name": "Test",
   "content": ["containing-app:Contents/Resources/x", "app:com.a:Contents"],
-  "voiceBudget": 96, "freeRunningTransport": false,
+  "voiceBudget": 96, "freeRunningTransport": false, "memoryReserveMB": 32,
   "parameters": [{ "node": "delay", "param": "mix", "name": "Delay Mix" },
                  { "node": "out", "param": "master" }],
   "controls": [{ "id": "slider", "name": "Slider", "channel": 0, "cc": 74,
@@ -55,6 +55,8 @@ int main() {
       expectEqual(settings.name, std::string("Test"));
       expectEqual(settings.content.size(), size_t{2});
       expectEqual(settings.voiceBudget, 96);
+      expectEqual(settings.memoryReserveMB, 32);
+      expectEqual(settings.inputs, 0u);
       expectEqual(settings.freeRunningTransport, false);
       expectEqual(settings.params.size(), size_t{2});
       expectEqual(settings.params[0].id, aud_host_param_id("delay", "mix"));
@@ -92,7 +94,45 @@ int main() {
     });
   });
 
+  group("inputs", [] {
+    test("need a bus of the document", [] {
+      const auto reads = [](const char* inputs, const char* channels) {
+        const std::string config =
+            std::string(R"({"schema": 1, "name": "x", "inputs": )") + inputs + "}";
+        const std::string document =
+            std::string(R"({"schema": 1, "inputChannels": )") + channels + "}";
+        Settings settings;
+        std::string error;
+        const bool ok = parseSettings(config, document, kPresets, &settings, &error);
+        expectEqual(error.empty(), ok);
+        return ok ? int(settings.inputs) : -1;
+      };
+      expectEqual(reads("0", "[]"), 0);
+      expectEqual(reads("1", "[2]"), 1);
+      expectEqual(reads("0", "[2]"), -1);
+      expectEqual(reads("1", "[]"), -1);
+      expectEqual(reads("1", "[1]"), -1);
+      expectEqual(reads("2", "[2, 2]"), -1);
+      expectEqual(reads("true", "[2]"), -1);
+    });
+  });
+
   group("state", [] {
+    test("carries the document of an edited graph in schema 2", [] {
+      ShellState state;
+      state.preset = "a";
+      expectEqual(encodeState(state).find("\"schema\":1") != std::string::npos, true);
+      state.document = R"({"schema": 1, "nodes": [{"id": "a"}]})";
+      const std::string text = encodeState(state);
+      expectEqual(text.find("\"schema\":2") != std::string::npos, true);
+      ShellState back;
+      std::string error;
+      expectEqual(decodeState(text, &back, &error), true);
+      expectEqual(back.document,
+                  std::string(R"({"schema":1,"nodes":[{"id":"a"}]})"));
+      expectEqual(decodeState(R"({"schema": 2, "document": 1})", &back, &error), false);
+      expectEqual(decodeState(R"({"schema": 3})", &back, &error), false);
+    });
     test("reads back what it wrote", [] {
       ShellState state;
       state.preset = "b";

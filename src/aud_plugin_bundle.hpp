@@ -16,6 +16,7 @@
 #ifndef AUD_PLUGIN_BUNDLE_HPP
 #define AUD_PLUGIN_BUNDLE_HPP
 
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -97,6 +98,11 @@ void systemLog(bool error, const std::string& message);
 // .............................................................................
 // The id of this process.
 long processId();
+
+// .............................................................................
+// The bytes this process may still take before the system ends it: what an
+// extension of iOS has left; -1 where a process has no such limit.
+int64_t availableMemory();
 
 }  // namespace aud_plugin
 

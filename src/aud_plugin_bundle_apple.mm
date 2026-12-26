@@ -17,6 +17,9 @@
 #include <dlfcn.h>
 #include <limits.h>
 #include <os/log.h>
+#if TARGET_OS_IPHONE
+#include <os/proc.h>
+#endif
 #include <stdlib.h>
 #include <unistd.h>
 
@@ -76,5 +79,14 @@ void systemLog(bool error, const std::string& message) {
 
 // #############################################################################
 long processId() { return static_cast<long>(getpid()); }
+
+// #############################################################################
+int64_t availableMemory() {
+#if TARGET_OS_IPHONE
+  return static_cast<int64_t>(os_proc_available_memory());
+#else
+  return -1;
+#endif
+}
 
 }  // namespace aud_plugin

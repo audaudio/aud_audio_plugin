@@ -19,6 +19,9 @@
 //   and is passed on again; its value counts as current. A preset a host
 //   asks for in a block travels the same way, newest request first.
 // - Other threads hand tasks to the control thread with run() and wait.
+// - The graph of the document can be edited while it plays, on the control
+//   thread (editGraph). The parameters the host sees stay what they are: a
+//   node that has one cannot be removed.
 // - The control thread logs the graph's diagnostics - streams that fell
 //   behind, blocks that took too long, events that came late - summed per
 //   node and code, at most every 2 s, with the sample cache's use.
@@ -43,6 +46,10 @@
 #include "aud_plugin_config.hpp"
 #include "aud_plugin_settings.hpp"
 #include "aud_plugin_sync.hpp"
+
+namespace aud {
+struct Json;
+}  // namespace aud
 
 namespace aud_plugin {
 
@@ -89,6 +96,8 @@ struct EngineParam {
 // #############################################################################
 // What one render call hands the engine.
 struct EngineBlock {
+  // The stereo input; null for silence, or for a plugin without an input.
+  const float* const* inputs = nullptr;
   float* const* outputs = nullptr;
   uint32_t channels = 0;
   uint32_t frames = 0;
@@ -96,6 +105,56 @@ struct EngineBlock {
   const AudEvent* events = nullptr;
   uint32_t numEvents = 0;
   const AudTransportSnapshot* transport = nullptr;
+};
+
+// #############################################################################
+// What an edit of the graph came to: AUD_OK, or an error code with a message.
+// With a revision the edits are in nevertheless, but for the values at the
+// places `refused`.
+struct GraphEdit {
+  int32_t code = 0;
+  std::string message;
+  uint32_t revision = 0;
+  std::vector<uint32_t> refused;
+};
+
+// #############################################################################
+// Who follows the graph; the engine calls it on its control thread.
+class EngineListener {
+ public:
+  // ...........................................................................
+  virtual ~EngineListener() = default;
+
+  // ...........................................................................
+  // Whether it waits for a revision, so that the engine looks more often.
+  virtual bool awaitsAdoption() const = 0;
+
+  // ...........................................................................
+  // The audio thread renders `revision` or a later one; told again and again.
+  virtual void graphAdopted(uint32_t revision) = 0;
+
+  // ...........................................................................
+  // A node sent a message.
+  virtual void graphMessage(const AudGraphMessage& message) = 0;
+
+  // ...........................................................................
+  // Somebody else changed the graph or values of it.
+  virtual void graphChanged() = 0;
+};
+
+// #############################################################################
+// What a shell hears of edits, on the control thread. A shell that has to do
+// more than note it hands it to a thread of its own.
+struct EditObserver {
+  // ...........................................................................
+  // The graph is another one: the project of the host changed, and maybe the
+  // latency.
+  std::function<void()> edited;
+
+  // ...........................................................................
+  // An edit set a parameter the host sees to a plain value; the shell tells
+  // the host, which would restore the old one otherwise.
+  std::function<void(uint32_t id, float plain)> hostParamSet;
 };
 
 // #############################################################################
@@ -119,9 +178,11 @@ class Engine {
   // ...........................................................................
   // [non-realtime] Creates the graph with the build's node packages and the
   // host, whose assets resolve against `baseDirectory`, and loads
-  // `document`; false with `error` on a failure.
+  // `document`, which has `inputs` stereo input buses; false with `error` on
+  // a failure.
   bool open(const std::string& document, const std::string& baseDirectory,
-            double sampleRate, uint32_t maxFrames, std::string* error);
+            double sampleRate, uint32_t maxFrames, std::string* error,
+            uint32_t inputs = 0);
 
   // ...........................................................................
   // The parameters of the loaded document, ordered by id. Stable after
@@ -197,6 +258,52 @@ class Engine {
   void run(const std::function<void()>& task);
 
   // ...........................................................................
+  // [non-realtime] Runs `task` on the control thread, behind the tasks before
+  // it, and returns at once.
+  void post(std::function<void()> task);
+
+  // ...........................................................................
+  // [non-realtime] Whom edits of the graph concern: the parameters the host
+  // sees, whose nodes cannot be removed, and the shell; set before the first
+  // edit.
+  void setEditObserver(const std::vector<ShellParam>& hostParams,
+                       EditObserver observer);
+
+  // ...........................................................................
+  // [non-realtime] Keeps `reserve` bytes of the memory `available` tells
+  // free: an edit that creates a node or sets a string is refused below it. A
+  // negative number says that the memory has no limit. By default this is
+  // availableMemory() with 64 MB.
+  void setMemoryGuard(std::function<int64_t()> available, int64_t reserve);
+
+  // ...........................................................................
+  // [non-realtime] The document of a graph that was edited, with the states of
+  // its nodes; empty while the graph is the one of open().
+  std::string editedGraph();
+
+  // ...........................................................................
+  // [non-realtime] Makes the graph the one of `document`, which
+  // editedGraph() gave, or the one of open() again for an empty text; false
+  // with `error`, keeping the graph, when it does not load or lacks a
+  // parameter the host sees.
+  bool restoreGraph(const std::string& document, std::string* error);
+
+  // ...........................................................................
+  // [control thread] Applies a list of edits of aud_host_edit as one
+  // transaction and tells the shell and every listener but `origin`.
+  GraphEdit editGraph(const aud::Json& edits, const EngineListener* origin);
+
+  // ...........................................................................
+  // [control thread] Adds or removes a listener.
+  void addListener(EngineListener* listener);
+  void removeListener(EngineListener* listener);
+
+  // ...........................................................................
+  // [control thread] The graph and its host; null before open().
+  AudGraph* graph() const { return graph_; }
+  AudHost* host() const { return host_; }
+
+  // ...........................................................................
   // The count of parameter changes the ring refused since the start.
   uint64_t droppedParams() const {
     return droppedParams_.load(std::memory_order_relaxed);
@@ -215,6 +322,10 @@ class Engine {
   void applyRequestedPreset();
   bool passOn(uint32_t id, float value);
   void takeNotifications();
+  void takeMessages();
+  void tellListeners(const EngineListener* origin);
+  bool awaitsAdoption(int64_t now) const;
+  std::string refusalOf(const aud::Json& edits, int32_t* code) const;
   void logDiagnostics(int64_t now);
 
   AudGraph* graph_ = nullptr;
@@ -223,6 +334,7 @@ class Engine {
   std::atomic<AudHost*> rtHost_{nullptr};
   std::vector<EngineParam> params_;
   uint32_t rampFrames_ = 0;
+  uint32_t inputs_ = 0;
 
   // Realtime to control.
   AudSpscQueue<ParamChange> changes_;
@@ -245,6 +357,16 @@ class Engine {
   std::atomic<int32_t> requestedPreset_{-1};
   std::atomic<uint64_t> presetRequests_{0};
   std::atomic<uint64_t> presetsTaken_{0};
+
+  // Edits of the graph (control thread only).
+  std::string openedDocument_;
+  bool isEdited_ = false;
+  std::vector<EngineListener*> listeners_;
+  EditObserver observer_;
+  std::map<uint32_t, std::string> hostParams_;  // the node by the stable id
+  std::function<int64_t()> availableMemory_;
+  int64_t memoryReserve_;
+  int64_t lastEditNs_ = 0;
 
   // Tasks for the control thread.
   std::mutex mutex_;

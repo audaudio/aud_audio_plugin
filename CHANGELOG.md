@@ -5,6 +5,12 @@
 ### Changed
 
 - Upgrade the SDK, the dependencies and the DNA
+- Let an editor change the graph of its instance
+
+The message graph of protocol version 4 carries transactions, their adoption and node messages
+The state holds the document of a graph that was edited
+A plugin can have an audio input
+An edit is refused below a reserve of memory
 
 ## 1.0.0 - 2026-11-14
 

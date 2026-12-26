@@ -1,0 +1,355 @@
+// @license
+// Copyright (c) Audanika. All Rights Reserved.
+//
+// Use of this source code is governed by terms that can be
+// found in the LICENSE file in the root of this package.
+
+#include "aud_plugin_graph.hpp"
+
+#include <cstdint>
+#include <cstring>
+#include <limits>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "aud_plugin_bundle.hpp"
+
+namespace aud_plugin {
+
+using aud::Json;
+
+namespace {
+
+Json graphMessageOf(const char* kind) {
+  Json message = Json::ofObject();
+  message.set("type", Json::ofString("graph"));
+  message.set("kind", Json::ofString(kind));
+  return message;
+}
+
+// A text the host writes into a buffer of the caller, parsed.
+template <class Call>
+bool jsonFrom(Call call, Json* out) {
+  size_t size = 0;
+  call(nullptr, 0, &size);
+  std::string text(size + 1, '\0');
+  if (call(&text[0], text.size(), &size) != AUD_OK) return false;
+  return aud::parseJson(text.data(), size, out, nullptr);
+}
+
+// The arguments of a message in the memory they need while it is sent.
+struct Arguments {
+  std::vector<AudMessageArg> args;
+  std::vector<std::vector<uint8_t>> blobs;
+
+  // Reads the JSON form of AudOscTypeTags; false for what no node takes.
+  bool read(const Json& list) {
+    args.reserve(list.array.size());
+    blobs.reserve(list.array.size());
+    for (const Json& json : list.array) {
+      AudMessageArg arg{};
+      arg.struct_size = sizeof(AudMessageArg);
+      if (!readOne(json, &arg)) return false;
+      args.push_back(arg);
+    }
+    return true;
+  }
+
+ private:
+  bool readOne(const Json& json, AudMessageArg* arg) {
+    if (json.isBool()) {
+      arg->type = json.boolean ? AUD_ARG_TRUE : AUD_ARG_FALSE;
+      return true;
+    }
+    if (json.isNull()) {
+      arg->type = AUD_ARG_NIL;
+      return true;
+    }
+    if (!json.isObject() || json.object.size() != 1) return false;
+    const std::string& tag = json.object[0].first;
+    const Json& value = json.object[0].second;
+    if ((tag == "i" || tag == "h") && value.isInteger()) {
+      const int64_t number = value.integer();
+      const bool fits = number >= std::numeric_limits<int32_t>::min() &&
+                        number <= std::numeric_limits<int32_t>::max();
+      arg->type = tag == "i" && fits ? AUD_ARG_INT32 : AUD_ARG_INT64;
+      if (arg->type == AUD_ARG_INT32) {
+        arg->value.i = static_cast<int32_t>(number);
+      } else {
+        arg->value.h = number;
+      }
+      return true;
+    }
+    if (tag == "f" && value.isNumber()) {
+      arg->type = AUD_ARG_FLOAT;
+      arg->value.f = static_cast<float>(value.number);
+      return true;
+    }
+    if (tag == "s" && value.isString()) {
+      arg->type = AUD_ARG_STRING;
+      arg->value.s = value.string.c_str();
+      return true;
+    }
+    if (tag == "b" && value.isString()) {
+      blobs.emplace_back();
+      if (!aud::base64Decode(value.string, &blobs.back())) return false;
+      arg->type = AUD_ARG_BLOB;
+      arg->size = static_cast<uint32_t>(blobs.back().size());
+      arg->value.b = blobs.back().data();
+      return true;
+    }
+    if (tag == "I") {
+      arg->type = AUD_ARG_IMPULSE;
+      return true;
+    }
+    return false;
+  }
+};
+
+// Reads the record of a message a node sent (AudGraphMessage).
+class RecordReader {
+ public:
+  explicit RecordReader(const AudGraphMessage& message) : message_(message) {}
+
+  std::string text() {
+    std::string value;
+    while (at_ < message_.size && message_.data[at_] != 0) {
+      value.push_back(static_cast<char>(message_.data[at_++]));
+    }
+    ++at_;
+    return value;
+  }
+
+  // An argument in the JSON form of AudOscTypeTags.
+  Json argument() {
+    const uint8_t tag = at_ < message_.size ? message_.data[at_++] : 'N';
+    switch (tag) {
+      case 'i':
+        return tagged("i", Json::ofNumber(number<int32_t>()));
+      case 'h':
+        return tagged("h", Json::ofNumber(static_cast<double>(number<int64_t>())));
+      case 'f':
+        return tagged("f", Json::ofNumber(number<float>()));
+      case 'd':
+        return tagged("f", Json::ofNumber(number<double>()));
+      case 's':
+        return tagged("s", Json::ofString(text()));
+      case 'b': {
+        const uint32_t size = number<uint32_t>();
+        const uint32_t left = at_ < message_.size ? message_.size - at_ : 0;
+        const uint32_t bytes = size < left ? size : left;
+        const Json blob =
+            Json::ofString(aud::base64Encode(message_.data + at_, bytes));
+        at_ += bytes;
+        return tagged("b", blob);
+      }
+      case 'T':
+        return Json::ofBool(true);
+      case 'F':
+        return Json::ofBool(false);
+      case 'I':
+        return tagged("I", Json::ofBool(true));
+      default:
+        return Json::ofNull();
+    }
+  }
+
+ private:
+  static Json tagged(const char* tag, Json value) {
+    Json json = Json::ofObject();
+    json.set(tag, std::move(value));
+    return json;
+  }
+
+  // The platforms of the shells are little endian, as the record is.
+  template <class T>
+  T number() {
+    T value{};
+    if (at_ + sizeof(T) <= message_.size) {
+      std::memcpy(&value, message_.data + at_, sizeof(T));
+    }
+    at_ += sizeof(T);
+    return value;
+  }
+
+  const AudGraphMessage& message_;
+  uint32_t at_ = 0;
+};
+
+}  // namespace
+
+// #############################################################################
+GraphSession::GraphSession(Engine& engine, Sender send)
+    : engine_(engine), send_(std::move(send)) {
+  engine_.run([this] { engine_.addListener(this); });
+}
+
+// .............................................................................
+GraphSession::~GraphSession() {
+  // Behind every message that was received before.
+  engine_.run([this] { engine_.removeListener(this); });
+}
+
+// .............................................................................
+void GraphSession::receive(Json message) {
+  engine_.post([this, message = std::move(message)] { handle(message); });
+}
+
+// .............................................................................
+bool GraphSession::awaitsAdoption() const { return revision_ > adopted_; }
+
+// .............................................................................
+void GraphSession::graphAdopted(uint32_t revision) {
+  if (!opened_ || revision <= adopted_) return;
+  adopted_ = revision;
+  Json message = graphMessageOf("adopted");
+  message.set("revision", Json::ofNumber(revision));
+  send_(std::move(message));
+}
+
+// .............................................................................
+void GraphSession::graphMessage(const AudGraphMessage& record) {
+  if (!opened_) return;
+  const char* node = aud_host_node_id(engine_.host(), record.node);
+  if (node == nullptr) return;
+  RecordReader reader(record);
+  Json content = Json::ofObject();
+  content.set("address", Json::ofString(reader.text()));
+  Json arguments = Json::ofArray();
+  for (uint32_t i = 0; i < record.num_args; ++i) {
+    arguments.push(reader.argument());
+  }
+  content.set("arguments", std::move(arguments));
+  Json message = graphMessageOf("message");
+  message.set("node", Json::ofString(node));
+  message.set("message", std::move(content));
+  message.set("samplePosition",
+              Json::ofNumber(static_cast<double>(record.sample_position)));
+  send_(std::move(message));
+}
+
+// .............................................................................
+void GraphSession::graphChanged() {
+  if (opened_) sendDocument(false);
+}
+
+void GraphSession::handle(const Json& message) {
+  const Json* kind = message.find("kind");
+  if (kind == nullptr || !kind->isString() || engine_.host() == nullptr) return;
+  if (kind->string == "open") {
+    opened_ = true;
+    sendDocument(true);
+  } else if (kind->string == "edit") {
+    edit(message);
+  } else if (kind->string == "message") {
+    sendToNode(message);
+  }
+}
+
+void GraphSession::sendDocument(bool withTypes) {
+  AudHost* host = engine_.host();
+  Json message = graphMessageOf("document");
+  Json document;
+  if (!jsonFrom(
+          [host](char* buffer, size_t capacity, size_t* size) {
+            return aud_host_describe(host, buffer, capacity, size);
+          },
+          &document)) {
+    logError(std::string("The graph has no document: ") +
+             aud_host_last_error(host));
+    return;
+  }
+  adopted_ = aud_graph_revision(engine_.graph());
+  message.set("revision", Json::ofNumber(adopted_));
+  message.set("document", std::move(document));
+  Json types;
+  if (withTypes &&
+      jsonFrom(
+          [host](char* buffer, size_t capacity, size_t* size) {
+            return aud_host_node_types(host, buffer, capacity, size);
+          },
+          &types)) {
+    message.set("types", std::move(types));
+  }
+  send_(std::move(message));
+}
+
+void GraphSession::edit(const Json& message) {
+  const Json* edits = message.find("edits");
+  if (edits == nullptr) {
+    refuse(message, AUD_ERROR_INVALID_ARGUMENT, "an edit needs edits");
+    return;
+  }
+  const GraphEdit result = engine_.editGraph(*edits, this);
+  if (result.code != AUD_OK && result.revision == 0) {
+    refuse(message, result.code, result.message);
+    return;
+  }
+  Json answer = graphMessageOf("result");
+  if (const Json* id = message.find("id")) answer.set("id", *id);
+  answer.set("revision", Json::ofNumber(result.revision));
+  if (result.code != AUD_OK) {
+    answer.set("code", Json::ofNumber(result.code));
+    answer.set("message", Json::ofString(result.message));
+    Json refused = Json::ofArray();
+    for (const uint32_t place : result.refused) {
+      refused.push(Json::ofNumber(place));
+    }
+    answer.set("refused", std::move(refused));
+  }
+  revision_ = result.revision;
+  send_(std::move(answer));
+}
+
+void GraphSession::sendToNode(const Json& message) {
+  const Json* node = message.find("node");
+  const Json* content = message.find("message");
+  const Json* address = content == nullptr ? nullptr : content->find("address");
+  const Json* arguments =
+      content == nullptr ? nullptr : content->find("arguments");
+  const Json* at = message.find("at");
+  const Json* event = message.find("event");
+  Arguments args;
+  if (node == nullptr || !node->isString() || address == nullptr ||
+      !address->isString() || (at != nullptr && !at->isInteger()) ||
+      (event != nullptr && (!event->isInteger() || event->integer() < 0 ||
+                            event->integer() > UINT32_MAX)) ||
+      (arguments != nullptr &&
+       (!arguments->isArray() || !args.read(*arguments)))) {
+    refuse(message, AUD_ERROR_INVALID_ARGUMENT, "not a message for a node");
+    return;
+  }
+  const int32_t handle = aud_host_node(engine_.host(), node->string.c_str());
+  if (handle < 0) {
+    refuse(message, handle, "unknown node " + node->string);
+    return;
+  }
+  AudMessage native{};
+  native.struct_size = sizeof(AudMessage);
+  native.path = address->string.c_str();
+  native.num_args = static_cast<uint32_t>(args.args.size());
+  native.args = args.args.data();
+  AudTimestamp time{};
+  time.struct_size = sizeof(AudTimestamp);
+  time.domain = AUD_TIME_SAMPLE;
+  if (at != nullptr) time.value = at->integer();
+  const int32_t result = aud_graph_send_message(
+      engine_.graph(), handle, &native, at == nullptr ? nullptr : &time,
+      event == nullptr ? 0 : static_cast<uint32_t>(event->integer()));
+  if (result < AUD_OK) {
+    refuse(message, result,
+           "node " + node->string + " refused " + address->string);
+  }
+}
+
+void GraphSession::refuse(const Json& message, int32_t code,
+                          const std::string& text) {
+  Json answer = graphMessageOf("result");
+  if (const Json* id = message.find("id")) answer.set("id", *id);
+  answer.set("code", Json::ofNumber(code));
+  answer.set("message", Json::ofString(text));
+  send_(std::move(answer));
+}
+
+}  // namespace aud_plugin

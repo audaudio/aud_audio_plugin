@@ -75,6 +75,18 @@ const tests = [
     graph: true,
     packages: true,
   },
+  {
+    file: 'aud_plugin_graph_test.cpp',
+    sources: [
+      ...bundleSources,
+      source('aud_plugin_engine.cpp'),
+      source('aud_plugin_graph.cpp'),
+      source('aud_plugin_settings.cpp'),
+      source('aud_plugin_sync.cpp'),
+    ],
+    graph: true,
+    packages: true,
+  },
 ];
 
 // Builds the executable of `test` and returns its path.
