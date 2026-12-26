@@ -14,6 +14,8 @@
 // - edit: `id` and `edits`, a list of aud_host_edit, as one transaction
 // - message: `id`, `node`, `message` (an AudOscMessage as JSON), and if wanted
 //   the sample position `at` and the cancel id `event`
+// - midi: `id`, `node` and `bytes`, a MIDI 1.0 channel voice message for this
+//   node alone, in the next block. What is held ends with the session
 //
 // To the editor:
 // - document: `revision`, `document` and, for an open, `types`; sent again
@@ -35,6 +37,9 @@
 
 #include <cstdint>
 #include <functional>
+#include <set>
+#include <string>
+#include <tuple>
 
 #include "aud_audio_graph.h"
 #include "aud_json.hpp"
@@ -94,6 +99,8 @@ class GraphSession : public EngineListener {
   bool sendDocument(bool withTypes);
   void edit(const aud::Json& message);
   void sendToNode(const aud::Json& message);
+  void playNode(const aud::Json& message);
+  void endNotes();
   void refuse(const aud::Json& message, int32_t code, const std::string& text);
 
   Engine& engine_;
@@ -105,6 +112,8 @@ class GraphSession : public EngineListener {
   // The last revision a result named, and the last one reported as adopted.
   uint32_t revision_ = 0;
   uint32_t adopted_ = 0;
+  // The notes the editor holds: the node, the channel and the key.
+  std::set<std::tuple<int32_t, uint32_t, uint32_t>> held_;
 };
 
 }  // namespace aud_plugin

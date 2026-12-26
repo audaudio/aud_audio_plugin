@@ -77,6 +77,21 @@ std::string compact(const std::string& document) {
   return text;
 }
 
+// The ids of the nodes of a document.
+std::set<std::string> nodesOf(const std::string& document) {
+  std::set<std::string> ids;
+  aud::Json json;
+  if (!aud::parseJson(document.data(), document.size(), &json, nullptr)) {
+    return ids;
+  }
+  if (const aud::Json* nodes = json.find("nodes")) {
+    for (const aud::Json& node : nodes->array) {
+      if (const aud::Json* id = node.find("id")) ids.insert(id->string);
+    }
+  }
+  return ids;
+}
+
 }  // namespace
 
 // #############################################################################
@@ -174,6 +189,7 @@ bool Engine::open(const std::string& document, const std::string& baseDirectory,
     ok = loadOnControl(document, error);
     if (!ok) return;
     openedDocument_ = document;
+    openedNodes_ = nodesOf(document);
     inputs_ = inputs;
     collectParams();
   });
@@ -257,18 +273,7 @@ bool Engine::applyPreset(const ShellPreset& preset, std::string* error) {
 
 bool Engine::applyOnControl(const ShellPreset& preset, std::string* error) {
   if (host_ == nullptr) return false;
-  // An editor has made another sound of the graph when a node of the preset is
-  // gone. The nodes that are left, e.g. an effect, belong to that sound now.
-  if (isEdited_) {
-    for (const auto& [node, json] : preset.nodes) {
-      if (aud_host_node(host_, node.c_str()) >= 0) continue;
-      if (error != nullptr) {
-        *error = "preset " + preset.id + ": an editor has removed node " + node +
-                 ", the graph stays as it is";
-      }
-      return false;
-    }
-  }
+  if (isEdited_ && !takesPreset(preset, error)) return false;
   bool ok = true;
   for (const auto& [node, json] : preset.nodes) {
     const int32_t result =
@@ -288,6 +293,46 @@ bool Engine::applyOnControl(const ShellPreset& preset, std::string* error) {
   }
   tellListeners(nullptr);
   return ok;
+}
+
+// Whether a graph an editor has changed takes a preset as a whole; a part of it
+// would mix two sounds. It does not when one of its nodes refuses its part, or
+// when nodes are gone and others are there: an editor has made another sound of
+// the graph then, and what is left, e.g. an effect, belongs to that. A graph
+// that only lacks a node, e.g. one a later version of the plugin has added,
+// takes the rest as ever.
+bool Engine::takesPreset(const ShellPreset& preset, std::string* error) {
+  std::string missing;
+  std::string refused;
+  for (const auto& [node, json] : preset.nodes) {
+    if (aud_host_node(host_, node.c_str()) < 0) {
+      missing = node;
+    } else if (aud_host_check_preset(host_, node.c_str(), json.data(),
+                                     json.size()) != AUD_OK) {
+      refused = node + ": " + aud_host_last_error(host_);
+    }
+  }
+  if (refused.empty() && (missing.empty() || !hasOwnNodes())) return true;
+  if (error != nullptr) {
+    *error = "preset " + preset.id + ", node " +
+             (refused.empty() ? missing + " is gone" : refused) +
+             "; the edited graph stays as it is";
+  }
+  return false;
+}
+
+// Whether the graph has nodes the document of the plugin does not have.
+bool Engine::hasOwnNodes() {
+  size_t size = 0;
+  aud_host_describe(host_, nullptr, 0, &size);
+  std::string document(size + 1, '\0');
+  if (aud_host_describe(host_, &document[0], document.size(), &size) != AUD_OK) {
+    return true;
+  }
+  document.resize(size);
+  const std::set<std::string> nodes = nodesOf(document);
+  return !std::includes(openedNodes_.begin(), openedNodes_.end(),
+                        nodes.begin(), nodes.end());
 }
 
 // .............................................................................

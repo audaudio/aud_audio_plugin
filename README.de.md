@@ -77,6 +77,8 @@ final graph = await AudRemoteGraph.open(AudShellGraph.link(messages, send));
   Graphen, solange seine Ansicht offen ist
 - `AudShellMidi` spielt mit `at` an einer solchen Sample-Position und mit
   `hostOnly` nur am MIDI-Ausgang des Hosts
+- `graph.sendMidi` spielt einen Knoten allein, ohne dass der Host oder ein anderer
+  Knoten es hört; was gehalten wird, endet mit der Verbindung des Editors
 - `AudShellSettings` fasst 4 MB; Plugins vor Version 4 behalten 256 KB
 - `AudSharedFolder.path` gibt einer App den Ordner, den ihre Plugins unter
   `shared:<path>` finden
@@ -91,6 +93,8 @@ final graph = await AudRemoteGraph.open(AudShellGraph.link(messages, send));
 
 - Die Knoten hinter den Parametern, die ein Host zeigt, lassen sich anders
   verbinden, aber nicht entfernen
+- Ein Graph, den ein Editor geändert hat, nimmt ein Preset ganz oder gar nicht. Er
+  nimmt keines, wenn Knoten des Presets fehlen und andere da sind
 - Änderungen dürfen ein Graph-Dokument auf 12 MB bringen; unter iOS wird eine
   Änderung, die einen Knoten anlegt oder einen Text setzt, abgelehnt, wenn weniger
   als `memoryReserveMB` Speicher frei ist

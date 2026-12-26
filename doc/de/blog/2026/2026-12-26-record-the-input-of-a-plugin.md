@@ -27,7 +27,7 @@ found in the LICENSE file in the root of this package.
 - Das Rezept nimmt die C++-Quellen des Pakets und libFLAC nach seinem Manifest, mit den
   Defines des Build-Hooks. Der native Test verlinkt es neben dem Sampler, der dieselben
   Decoder mitbringt. Dafür braucht es `aud_audio_file` 1.2.2, das seine versteckt
-- `aud_plugin_recorder_test` nimmt 4.800 Frames ab einem Sample in eine FLAC-Datei auf,
+- `aud_plugin_editor_test` nimmt 4.800 Frames ab einem Sample in eine FLAC-Datei auf,
   mit den Nachrichten, die ein Editor sendet
 
 ## Ältere Projekte
@@ -36,8 +36,18 @@ found in the LICENSE file in the root of this package.
 
 ## Programme
 
-- Ein Preset mit einem Knoten, den ein Editor entfernt hat, wird gar nicht angewendet. Das
-  Programm gilt als gewählt, und der nächste Editor sieht es
+- Ein Graph, den ein Editor geändert hat, nimmt ein Preset ganz oder gar nicht: Er lehnt
+  es ab, wenn ein Knoten seinen Teil ablehnt oder wenn Knoten fehlen und andere da sind.
+  Das Programm gilt als gewählt, und der nächste Editor sieht es
+- Fehlt nur ein Knoten, etwa weil das Projekt älter ist, nehmen die übrigen das Preset
+  wie bisher
+
+## Einen Knoten vorhören
+
+- Ein Editor spielt mit `graph.sendMidi` einen Knoten allein, etwa einen Sampler neben dem
+  Klang. Es sind Events wie die des Hosts, der Graph beendet sie also mit dem Knoten
+- Die Sitzung des Editors merkt sich, was er hält, und beendet es, wenn er geht. Ein Test
+  lässt den Editor mitten in einer Note verschwinden
 
 ## Offene Punkte
 

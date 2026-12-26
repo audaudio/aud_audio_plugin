@@ -4,14 +4,17 @@
 // Use of this source code is governed by terms that can be
 // found in the LICENSE file in the root of this package.
 
-// The recorder of aud_audio_file in the graph of an instance: an editor adds
-// it, and it writes what the host sends into the plugin.
+// The recorder of aud_audio_file and a sampler of aud_dsp_sampler in the graph
+// of an instance: an editor adds them, records what the host sends into the
+// plugin and plays the sampler alone.
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -39,10 +42,10 @@ const char* const kDocument =
 // An instance whose host sends a constant level, and its editor.
 struct Instance {
   Instance()
-      : session(engine, [this](Json message) {
+      : session(std::make_unique<GraphSession>(engine, [this](Json message) {
           std::lock_guard<std::mutex> lock(mutex);
           heard.push_back(std::move(message));
-        }) {
+        })) {
     std::string error;
     if (!engine.open(kDocument, "", 48000, kFrames, &error, 1) ||
         !engine.setActive(true)) {
@@ -56,7 +59,7 @@ struct Instance {
     if (!aud::parseJson(text.data(), text.size(), &message, &error)) {
       aud_plugin_test::fail(error + ": " + text, __FILE__, __LINE__);
     }
-    session.receive(std::move(message));
+    session->receive(std::move(message));
   }
 
   void tell(const std::string& address, const std::string& arguments) {
@@ -64,7 +67,8 @@ struct Instance {
          address + R"(", "arguments": [)" + arguments + "]}}");
   }
 
-  void render(int blocks) {
+  // Returns the level of the last block.
+  float render(int blocks) {
     std::vector<float> in(kFrames, kLevel), left(kFrames), right(kFrames);
     const float* inputs[] = {in.data(), in.data()};
     float* outputs[] = {left.data(), right.data()};
@@ -76,6 +80,19 @@ struct Instance {
       block.frames = kFrames;
       engine.render(block);
     }
+    float peak = 0;
+    for (const float sample : left) peak = std::max(peak, std::fabs(sample));
+    return peak;
+  }
+
+  // Renders until the output is loud, or silent; false after two seconds.
+  bool until(bool loud, const std::function<void()>& meanwhile = nullptr) {
+    for (int i = 0; i < 1000; ++i) {
+      if (meanwhile) meanwhile();
+      if ((render(1) > 0.001f) == loud) return true;
+      std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    return false;
   }
 
   // The arguments of the next message of a node with `address`, while the host
@@ -107,12 +124,43 @@ struct Instance {
   std::mutex mutex;
   std::vector<Json> heard;
   Engine engine;
-  GraphSession session;
+  std::unique_ptr<GraphSession> session;
 };
 
 }  // namespace
 
 int main() {
+  group("a sampler", [] {
+    test("is played alone, until its note ends or the editor goes", [] {
+      Instance instance;
+      const auto play = [&](const std::string& bytes) {
+        instance.send(R"({"kind": "midi", "id": 3, "node": "sampler", "bytes": )" +
+                      bytes + "}");
+      };
+      instance.send(R"({"kind": "open"})");
+      instance.send(R"({"kind": "edit", "id": 1, "edits": [
+          {"op": "create", "node": {"id": "sampler", "type": "aud.sampler.sfz"}},
+          {"op": "connect", "from": "sampler", "to": "graph"}]})");
+      instance.send(R"({"kind": "edit", "id": 2, "edits": [
+          {"op": "string", "node": "sampler", "key": "sfz_text", "value":
+           "<region> sample=*sine loop_mode=loop_continuous ampeg_release=0.001"}
+          ]})");
+      // The instrument loads beside.
+      expectEqual(instance.until(true, [&] {
+        play("[128, 60, 0]");
+        play("[144, 60, 100]");
+      }), true);
+      play("[128, 60, 0]");
+      expectEqual(instance.until(false), true);
+      play("[144, 60, 100]");
+      expectEqual(instance.until(true), true);
+      instance.render(50);
+      expectEqual(instance.render(1) > 0.001f, true);
+      instance.session.reset();
+      expectEqual(instance.until(false), true);
+    });
+  });
+
   group("the recorder", [] {
     test("writes what the host sends", [] {
       const std::filesystem::path folder =

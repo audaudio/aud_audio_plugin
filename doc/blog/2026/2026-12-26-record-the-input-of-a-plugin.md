@@ -27,7 +27,7 @@ found in the LICENSE file in the root of this package.
 - The recipe takes the C++ sources of the package and libFLAC by its manifest, with the
   defines of the build hook. The native test links it beside the sampler, which brings
   the same decoders. That needs `aud_audio_file` 1.2.2, which hides its own
-- `aud_plugin_recorder_test` records 4,800 frames from a sample on into a FLAC file, by
+- `aud_plugin_editor_test` records 4,800 frames from a sample on into a FLAC file, by
   the messages an editor sends
 
 ## Older projects
@@ -36,8 +36,18 @@ found in the LICENSE file in the root of this package.
 
 ## Programs
 
-- A preset with a node that an editor has removed is not applied at all. The program
+- A graph an editor has changed takes a preset as a whole or not at all: it refuses one
+  when a node refuses its part, or when nodes are gone and others are there. The program
   counts as chosen, and the next editor sees it
+- If a node is only missing, e.g. because the project is older, the others take the
+  preset as before
+
+## Try one node
+
+- An editor plays one node alone with `graph.sendMidi`, e.g. a sampler beside the sound.
+  These are events like those of the host, so the graph ends them with the node
+- The session of the editor keeps what it holds, and ends it when the editor goes. A test
+  lets the editor vanish in the middle of a note
 
 ## Open Points
 

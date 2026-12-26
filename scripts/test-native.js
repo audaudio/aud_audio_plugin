@@ -98,7 +98,7 @@ const tests = [
     packages: [],
   },
   {
-    file: 'aud_plugin_recorder_test.cpp',
+    file: 'aud_plugin_editor_test.cpp',
     sources: [
       ...bundleSources,
       source('aud_plugin_engine.cpp'),
@@ -108,7 +108,7 @@ const tests = [
       source('aud_plugin_transport.cpp'),
     ],
     graph: true,
-    packages: ['aud_audio_file'],
+    packages: ['aud_dsp_sampler', 'aud_audio_file'],
   },
   {
     file: 'aud_plugin_packages_test.cpp',

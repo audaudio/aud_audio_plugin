@@ -5,10 +5,11 @@
 ### Changed
 
 - Record the input of a plugin
+- Let an editor play one node
 
-Add a build recipe for the recorder of aud_audio_file
-Restore projects from before a plugin had an input
-Leave an edited graph alone when a program does not fit it
+End what the editor holds when it goes
+Take a preset as a whole or not at all once a graph is edited
+Count C sources that others include in the build cache
 
 ## 1.1.1 - 2026-12-26
 

@@ -333,14 +333,15 @@ function languageFlags(file) {
 }
 
 // One hash over every header the builds may include: a header change
-// rebuilds everything, an unchanged tree compiles nothing.
+// rebuilds everything, an unchanged tree compiles nothing. Some C sources, e.g.
+// of libFLAC, include others, so those count as well.
 function headersHash(dirs) {
   const files = [];
   const walk = (dir) => {
     for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
       const full = path.join(dir, entry.name);
       if (entry.isDirectory()) walk(full);
-      else if (/\.(h|hpp|hh|inc)$/.test(entry.name)) files.push(full);
+      else if (/\.(h|hpp|hh|inc|c)$/.test(entry.name)) files.push(full);
     }
   };
   for (const dir of dirs) if (fs.existsSync(dir)) walk(dir);
