@@ -190,6 +190,11 @@ class Engine {
             uint32_t inputs = 0);
 
   // ...........................................................................
+  // [non-realtime] The folder the paths `shared:<path>` of assets lead to
+  // (sharedFolder); set before open().
+  void setSharedFolder(std::string folder);
+
+  // ...........................................................................
   // The parameters of the loaded document, ordered by id. Stable after
   // open(): presets change values, never the nodes.
   const std::vector<EngineParam>& params() const { return params_; }
@@ -339,6 +344,7 @@ class Engine {
     float plain;
   };
 
+  static const char* resolveAsset(void* engine, const char* path);
   void loop();
   bool loadOnControl(const std::string& document, std::string* error);
   void collectParams();
@@ -362,6 +368,9 @@ class Engine {
   std::vector<EngineParam> params_;
   uint32_t rampFrames_ = 0;
   uint32_t inputs_ = 0;
+  std::string sharedFolder_;
+  // What resolveAsset() found last.
+  std::string sharedAsset_;
 
   // Realtime to control.
   AudSpscQueue<ParamChange> changes_;

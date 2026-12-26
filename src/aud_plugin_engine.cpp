@@ -142,6 +142,8 @@ bool Engine::open(const std::string& document, const std::string& baseDirectory,
     options.struct_size = sizeof(AudHostOptions);
     options.base_directory = baseDirectory.empty() ? nullptr : baseDirectory.c_str();
     options.max_document_bytes = kMaxDocumentBytes;
+    options.resolve_path = resolveAsset;
+    options.resolve_user = this;
     host_ = aud_host_create(graph_, &options);
     if (host_ == nullptr) {
       if (error != nullptr) *error = "aud_host_create failed";
@@ -157,6 +159,20 @@ bool Engine::open(const std::string& document, const std::string& baseDirectory,
   });
   if (ok) rtHost_.store(host_, std::memory_order_release);
   return ok;
+}
+
+// .............................................................................
+void Engine::setSharedFolder(std::string folder) {
+  run([&] { sharedFolder_ = std::move(folder); });
+}
+
+// The path of an asset in the shared folder; null for one elsewhere.
+const char* Engine::resolveAsset(void* engine, const char* path) {
+  constexpr char kPrefix[] = "shared:";
+  if (std::strncmp(path, kPrefix, sizeof(kPrefix) - 1) != 0) return nullptr;
+  auto* self = static_cast<Engine*>(engine);
+  self->sharedAsset_ = locate(path, {}, self->sharedFolder_);
+  return self->sharedAsset_.empty() ? nullptr : self->sharedAsset_.c_str();
 }
 
 // .............................................................................

@@ -11,6 +11,7 @@
 #include "aud_plugin_bundle.hpp"
 
 #include <TargetConditionals.h>
+#import <Foundation/Foundation.h>
 #if TARGET_OS_OSX
 #import <AppKit/AppKit.h>
 #endif
@@ -66,6 +67,18 @@ std::string appWithIdentifier(const std::string& identifier) {
   (void)identifier;
   return {};
 #endif
+}
+
+// #############################################################################
+std::string sharedFolder(const std::string& appGroup, const std::string&,
+                         const std::string&) {
+  if (appGroup.empty()) return {};
+  @autoreleasepool {
+    NSURL* url = [[NSFileManager defaultManager]
+        containerURLForSecurityApplicationGroupIdentifier:
+            [NSString stringWithUTF8String:appGroup.c_str()]];
+    return url != nil ? std::string(url.path.UTF8String) : std::string();
+  }
 }
 
 // #############################################################################

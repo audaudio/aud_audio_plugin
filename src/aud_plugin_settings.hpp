@@ -53,6 +53,7 @@ struct ShellPreset {
 // The configuration, the document and the presets.
 struct Settings {
   std::string name;
+  std::string vendor;
   // Where the content may be, in the order the shell tries them.
   std::vector<std::string> content;
   // The voice budget of the samplers; 0 lifts it.
@@ -68,7 +69,8 @@ struct Settings {
   // host's generic view.
   std::string editor;
   // The app group of the app the plugin ships in, which a sandboxed editor
-  // shares with the plugin; empty without sandbox.
+  // shares with the plugin, and whose container is the place `shared:` on
+  // Apple's platforms; empty without either.
   std::string appGroup;
   // The size of the editor's view in points, and the smallest it may get.
   double editorWidth = 1024;

@@ -106,6 +106,17 @@ std::string resolvedPath(const std::string& path) {
 std::string appWithIdentifier(const std::string&) { return {}; }
 
 // #############################################################################
+std::string sharedFolder(const std::string&, const std::string& vendor,
+                         const std::string& name) {
+  if (vendor.empty() || name.empty()) return {};
+  const DWORD size = GetEnvironmentVariableW(L"LOCALAPPDATA", nullptr, 0);
+  if (size == 0) return {};
+  std::wstring folder(size, L'\0');
+  folder.resize(GetEnvironmentVariableW(L"LOCALAPPDATA", &folder[0], size));
+  return joinPath(joinPath(utf8(folder), vendor), name);
+}
+
+// #############################################################################
 void systemLog(bool error, const std::string& message) {
   const std::string line = std::string("[" AUD_PLUGIN_LOG_SUBSYSTEM "] ") +
                            (error ? "error: " : "") + message + "\n";

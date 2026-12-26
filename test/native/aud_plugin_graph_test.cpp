@@ -11,6 +11,8 @@
 #include "aud_plugin_graph.hpp"
 
 #include <chrono>
+#include <filesystem>
+#include <fstream>
 #include <cmath>
 #include <functional>
 #include <mutex>
@@ -428,6 +430,29 @@ int main() {
       expectEqual(error.find("node out") != std::string::npos, true);
       expectNear(opened.render(8), 0.25, 1e-6);
       expectEqual(opened.engine.editedGraph(), std::string());
+    });
+  });
+
+  group("shared:", [] {
+    test("leads to the shared folder, and the state keeps the name", [] {
+      const std::filesystem::path folder =
+          std::filesystem::temp_directory_path() / "aud_plugin_graph_shared";
+      std::filesystem::create_directories(folder);
+      std::ofstream(folder / "a.sfz") << "<region>";
+      Engine engine;
+      engine.setSharedFolder(folder.string());
+      std::string error;
+      expectEqual(engine.open(kDocument, "/nowhere", 48000, kFrames, &error), true);
+      Editor editor(engine);
+      editor.edit(1, R"({"op": "asset", "id": "a", "path": "shared:a.sfz"})");
+      expectEqual(editor.next("result").find("code") == nullptr, true);
+      editor.edit(2, R"({"op": "asset", "id": "b", "path": "shared:b.sfz"})");
+      expectEqual(numberOf(editor.next("result"), "code"),
+                  double(AUD_ERROR_NOT_FOUND));
+      const std::string document = engine.editedGraph();
+      expectEqual(document.find("\"shared:a.sfz\"") != std::string::npos, true);
+      expectEqual(document.find(folder.string()), std::string::npos);
+      std::filesystem::remove_all(folder);
     });
   });
 

@@ -7,10 +7,10 @@
 - Upgrade the SDK, the dependencies and the DNA
 - Let an editor change the graph of its instance
 - Tell editors the transport and play their MIDI at a time
+- Share a folder between an app and its plugins
 
-AudShellTransport names tempo, beat and sample position of the graph
-AudShellMidi takes a sample position and can go to the host only
-Editors keep settings of up to 4 MB
+Assets and content are found at shared:<path>
+AudSharedFolder gives the app the same folder
 
 ## 1.0.0 - 2026-11-14
 

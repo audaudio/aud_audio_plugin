@@ -214,6 +214,7 @@ bool parseSettings(const std::string& configText, const std::string& document,
   if (!parse(configText, "plugin.json", &config, error) ||
       !schemaOf(config, "plugin.json", error) ||
       !stringOf(config, "name", "plugin.json", true, &out->name, error) ||
+      !stringOf(config, "vendor", "plugin.json", false, &out->vendor, error) ||
       !stringOf(config, "editor", "plugin.json", false, &out->editor, error) ||
       !stringOf(config, "appGroup", "plugin.json", false, &out->appGroup,
                 error)) {
