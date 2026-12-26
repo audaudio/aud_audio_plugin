@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.1.1 - 2026-12-26
+
+### Changed
+
+- Compile every vendored source of the effects
+
 ## 1.1.0 - 2026-12-26
 
 ### Changed

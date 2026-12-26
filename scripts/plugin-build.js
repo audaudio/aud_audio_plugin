@@ -124,16 +124,13 @@ const recipes = {
   },
   aud_dsp_effects: (src) => {
     const third = path.join(src, 'third_party');
+    const dunne = path.join(third, 'dunne_audio_kit');
+    const freeverb = path.join(third, 'freeverb');
     return {
-      sources: [
-        ...cppIn(src),
-        path.join(third, 'dunne_audio_kit', 'AdjustableDelayLine.cpp'),
-        path.join(third, 'dunne_audio_kit', 'StereoDelay.cpp'),
-        path.join(third, 'freeverb', 'allpass.cpp'),
-        path.join(third, 'freeverb', 'comb.cpp'),
-        path.join(third, 'freeverb', 'revmodel.cpp'),
-      ],
-      includes: [src, path.join(third, 'freeverb'), path.join(third, 'dunne_audio_kit')],
+      // Every vendored source, whichever the version of the package has: the
+      // modulated delay of the chorus came with 1.1.
+      sources: [...cppIn(src), ...cppIn(dunne), ...cppIn(freeverb)],
+      includes: [src, freeverb, dunne],
       defines: [],
       flags: ['-ffp-contract=off'],
       register: 'aud_dsp_effects_register',

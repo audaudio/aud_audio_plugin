@@ -18,7 +18,10 @@
   "interfaces": {
     "uses": {
       "aud_audio_graph": "package dependency; the headless host in C, AudGraphLink, aud_json, the graph sources compiled by scripts/plugin-build.js",
-      "aud_audio_core": "package dependency; the ABI headers, AudCommand of the shell protocol"
+      "aud_audio_core": "package dependency; the ABI headers, AudCommand of the shell protocol",
+      "aud_dsp_sampler": "dev dependency; recipe, linked by the native tests",
+      "aud_dsp_effects": "dev dependency; recipe, linked by the native tests",
+      "aud_audio_script": "dev dependency; recipe, linked by the native tests"
     },
     "usedBy": {
       "aud_audio_vst3": "the C++ core under its own namespace, scripts/plugin-build.js, the shell protocol (plugin-010)",
