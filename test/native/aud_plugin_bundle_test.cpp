@@ -59,6 +59,23 @@ struct Tree {
 }  // namespace
 
 int main() {
+  group("shared", [] {
+    test("is a folder for app and plugins, and no path without one", [] {
+      Tree tree;
+      const std::string shared = tree.path("App/content");
+      expectEqual(locate("shared:sfz/a.sfz", "/A.plugin", shared),
+                  joinPath(shared, "sfz/a.sfz"));
+      expectEqual(locate("shared:sfz", "/A.plugin"), std::string());
+      expectEqual(contentDirectory({"shared:none", "shared:sfz"}, "/A.plugin", shared),
+                  joinPath(shared, "sfz"));
+      expectEqual(sharedFolder("", "", ""), std::string());
+#if _WIN32
+      const std::string folder = sharedFolder("", "Vendor", "App");
+      expectEqual(folder.find("\\Vendor\\App") != std::string::npos, true);
+#endif
+    });
+  });
+
   group("containingFolder", [] {
     test("is the folder above a bundle", [] {
       expectEqual(containingFolder("/Apps/A/A.plugin"), std::string("/Apps/A"));

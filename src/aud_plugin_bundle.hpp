@@ -16,6 +16,7 @@
 #ifndef AUD_PLUGIN_BUNDLE_HPP
 #define AUD_PLUGIN_BUNDLE_HPP
 
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -36,14 +37,17 @@ std::string resolvedPath(const std::string& path);
 // `containing-app:<path>` inside the .app that holds the bundle,
 // `containing-folder:<path>` inside the folder that holds it,
 // `app:<bundle id>:<path>` inside the installed app with that id (macOS),
-// `bundle:<path>` inside the bundle; empty for none.
-std::string locate(const std::string& location, const std::string& bundle);
+// `bundle:<path>` inside the bundle, `shared:<path>` inside the folder
+// `shared` (sharedFolder); empty for none.
+std::string locate(const std::string& location, const std::string& bundle,
+                   const std::string& shared = {});
 
 // #############################################################################
 // The first of `locations` that is a directory, for the bundle at `bundle`
-// (locate); empty when none exists.
+// and the folder `shared` (locate); empty when none exists.
 std::string contentDirectory(const std::vector<std::string>& locations,
-                             const std::string& bundle);
+                             const std::string& bundle,
+                             const std::string& shared = {});
 
 // #############################################################################
 // The .app that holds `path`, e.g. /Applications/A.app for
@@ -90,6 +94,15 @@ std::string logFile();
 std::string appWithIdentifier(const std::string& identifier);
 
 // .............................................................................
+// The folder an app shares with its plugins, for the content of the user: on
+// Apple's platforms the container of the app group `appGroup`, which app and
+// extension both may read and write, on Windows
+// %LOCALAPPDATA%\<vendor>\<name>. Empty for none; it may not exist yet. The
+// Dart side is AudSharedFolder.
+std::string sharedFolder(const std::string& appGroup, const std::string& vendor,
+                         const std::string& name);
+
+// .............................................................................
 // Writes `message` to the system's log: the unified log on Apple's
 // platforms, the debugger's output on Windows.
 void systemLog(bool error, const std::string& message);
@@ -97,6 +110,11 @@ void systemLog(bool error, const std::string& message);
 // .............................................................................
 // The id of this process.
 long processId();
+
+// .............................................................................
+// The bytes this process may still take before the system ends it: what an
+// extension of iOS has left; -1 where a process has no such limit.
+int64_t availableMemory();
 
 }  // namespace aud_plugin
 

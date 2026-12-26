@@ -62,8 +62,24 @@ Es gibt aus:
 
 ```text
 70
-[AudShellHello({type: hello, instance: 0, token: abc, pid: 4711, version: 3})]
+[AudShellHello({type: hello, instance: 0, token: abc, pid: 4711, version: 4})]
 ```
+
+Ein Editor ändert den Graphen seiner Plugin-Instanz mit den Aufrufen, die eine App
+für ihren eigenen Graphen nutzt, sobald die Begrüßung Version 4 des Protokolls
+nennt:
+
+```dart
+final graph = await AudRemoteGraph.open(AudShellGraph.link(messages, send));
+```
+
+- `AudShellTransport` nennt dem Editor Tempo, Beat und Sample-Position des
+  Graphen, solange seine Ansicht offen ist
+- `AudShellMidi` spielt mit `at` an einer solchen Sample-Position und mit
+  `hostOnly` nur am MIDI-Ausgang des Hosts
+- `AudShellSettings` fasst 4 MB; Plugins vor Version 4 behalten 256 KB
+- `AudSharedFolder.path` gibt einer App den Ordner, den ihre Plugins unter
+  `shared:<path>` finden
 
 ## Grenzen
 
@@ -72,6 +88,15 @@ Es gibt aus:
 - Der C++-Kern baut nur auf macOS, iOS und Windows
 - Das Dart-Paket enthält nur das Shell-Protokoll, nicht die Engine; die
   Engine erreicht man über den Build des C++-Kerns einer Shell
+
+- Die Knoten hinter den Parametern, die ein Host zeigt, lassen sich anders
+  verbinden, aber nicht entfernen
+- Änderungen dürfen ein Graph-Dokument auf 12 MB bringen; unter iOS wird eine
+  Änderung, die einen Knoten anlegt oder einen Text setzt, abgelehnt, wenn weniger
+  als `memoryReserveMB` Speicher frei ist
+- Ein Projekt, dessen Graph nicht lädt, etwa weil eine Datei fehlt, spielt den
+  Graphen des Plugins mit dem Preset und behält seinen eigenen; eine Änderung
+  oder ein anderes Preset ersetzt ihn
 
 ## Dokumentation
 

@@ -59,8 +59,23 @@ It prints:
 
 ```text
 70
-[AudShellHello({type: hello, instance: 0, token: abc, pid: 4711, version: 3})]
+[AudShellHello({type: hello, instance: 0, token: abc, pid: 4711, version: 4})]
 ```
+
+An editor changes the graph of its plugin instance with the calls an app uses on
+its own graph, once the welcome names version 4 of the protocol:
+
+```dart
+final graph = await AudRemoteGraph.open(AudShellGraph.link(messages, send));
+```
+
+- `AudShellTransport` tells the editor tempo, beat and sample position of the
+  graph while its view is open
+- `AudShellMidi` plays at such a sample position with `at`, and only at the
+  host's MIDI output with `hostOnly`
+- `AudShellSettings` takes 4 MB; plugins before version 4 keep 256 KB
+- `AudSharedFolder.path` gives an app the folder its plugins find at
+  `shared:<path>`
 
 ## Limitations
 
@@ -69,6 +84,14 @@ It prints:
 - The C++ core builds on macOS, iOS and Windows only
 - The Dart package holds the shell protocol only, not the engine; the
   engine is reached through a shell's build of the C++ core
+
+- The nodes behind the parameters a host shows can be connected otherwise by an
+  edit but not removed
+- Edits may make a graph document 12 MB long; an edit that creates a node or
+  sets a text is refused below `memoryReserveMB` of free memory on iOS
+- A project whose graph does not load, e.g. for a missing file, plays the graph
+  of the plugin with the preset and keeps its own; an edit or another preset
+  replaces it
 
 ## Documentation
 
@@ -85,6 +108,9 @@ It prints:
   diagnostics with the sample cache's use in the log (`aud_plugin_engine`);
   `plugin.json`, the graph document, the presets and the state of an instance
   (`aud_plugin_settings`, see [doc/plugin-config.md](doc/plugin-config.md));
+  the graph in the hands of an editor, its adoption, node messages and the
+  transport (`aud_plugin_graph`); the editor's MIDI with its times
+  (`aud_plugin_editor_midi`);
   a host's MIDI as UMP events (`aud_plugin_midi`) and its transport as the
   graph's (`aud_plugin_transport`); the content locations around a plugin's
   bundle and the system's log (`aud_plugin_bundle`); the node packages of a
