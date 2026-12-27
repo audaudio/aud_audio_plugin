@@ -54,11 +54,9 @@ packages:
   aud_audio_graph:
     dependency: "direct main"
     description:
-      path: "."
-      resolved-ref: bd706f9aa981957b283e3a9ef3b3fa52ae18c554
-      tag-pattern: "{{version}}"
-      url: "git@github.com:audaudio/aud_audio_graph.git"
-    source: git
+      path: "../aud_audio_graph"
+      relative: true
+    source: path
     version: "1.4.0"
   aud_audio_script:
     dependency: "direct dev"
