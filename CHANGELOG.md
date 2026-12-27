@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.3.0 - 2026-12-27
+
+### Removed
+
+- Remove the temporary nodes of an editor with its session
+
 ## 1.2.0 - 2026-12-26
 
 ### Changed

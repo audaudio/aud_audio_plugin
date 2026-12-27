@@ -11,15 +11,18 @@
 //
 // From the editor, by `kind`:
 // - open: asks for the document and the node types
-// - edit: `id` and `edits`, a list of aud_host_edit, as one transaction
+// - edit: `id` and `edits`, a list of aud_host_edit, as one transaction. The
+//   nodes it creates as temporary ones are never saved and end with the session
 // - message: `id`, `node`, `message` (an AudOscMessage as JSON), and if wanted
 //   the sample position `at` and the cancel id `event`
 // - midi: `id`, `node` and `bytes`, a MIDI 1.0 channel voice message for this
 //   node alone, in the next block. What is held ends with the session
 //
 // To the editor:
-// - document: `revision`, `document` and, for an open, `types`; sent again
-//   whenever somebody else changed the graph, e.g. a preset of the host
+// - document: `revision`, `document`, the ids of the nodes in it that are
+//   `temporary` and, for an open, `types`; sent again whenever somebody else
+//   changed the graph, e.g. a preset of the host. An instance that does not say
+//   which are temporary knows no such nodes
 // - result: `id`, and `revision` or `code` and `message`; with both, the edits
 //   are in but for the values at the places `refused`. A message is only
 //   answered when it is refused
@@ -67,8 +70,9 @@ class GraphSession : public EngineListener {
   GraphSession(Engine& engine, Sender send);
 
   // ...........................................................................
-  // [non-realtime] Ends the session; `send` is not called afterwards. Not to
-  // be called with a lock `send` takes.
+  // [non-realtime] Ends the session: the notes the editor holds end, and its
+  // temporary nodes go. `send` is not called afterwards. Not to be called with a
+  // lock `send` takes.
   ~GraphSession() override;
 
   // ...........................................................................
@@ -101,6 +105,8 @@ class GraphSession : public EngineListener {
   void sendToNode(const aud::Json& message);
   void playNode(const aud::Json& message);
   void endNotes();
+  void keepTemporary(const aud::Json& edits);
+  void removeTemporary();
   void refuse(const aud::Json& message, int32_t code, const std::string& text);
 
   Engine& engine_;
@@ -114,6 +120,9 @@ class GraphSession : public EngineListener {
   uint32_t adopted_ = 0;
   // The notes the editor holds: the node, the channel and the key.
   std::set<std::tuple<int32_t, uint32_t, uint32_t>> held_;
+  // The temporary nodes the editor created, by their handles, which no other
+  // node ever gets.
+  std::set<int32_t> temporary_;
 };
 
 }  // namespace aud_plugin
