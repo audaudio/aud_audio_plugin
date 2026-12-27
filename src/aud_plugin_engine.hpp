@@ -165,6 +165,11 @@ struct EditObserver {
   // ...........................................................................
   // Whether the host hands such a value back with a later block.
   bool isEchoed = false;
+
+  // ...........................................................................
+  // An edit concerned temporary nodes only: the project is what it was, but the
+  // latency may be another one while they are there.
+  std::function<void()> temporarilyEdited;
 };
 
 // #############################################################################
@@ -316,7 +321,7 @@ class Engine {
 
   // ...........................................................................
   // [non-realtime] The document of a graph that was edited, with the states of
-  // its nodes; empty while the graph is the one of open(). After
+  // its nodes and without the temporary ones; empty while the graph is the one of open(). After
   // restoreGraph() refused a document it is that document, so that a project
   // saved without e.g. a missing file keeps it, until an edit or another preset
   // makes another graph.
@@ -334,7 +339,9 @@ class Engine {
 
   // ...........................................................................
   // [control thread] Applies a list of edits of aud_host_edit as one
-  // transaction and tells the shell and every listener but `origin`.
+  // transaction and tells the shell and every listener but `origin`. Edits of
+  // temporary nodes only leave the graph what it is for the project: it does not
+  // become an edited one, and presets pass over those nodes.
   GraphEdit editGraph(const aud::Json& edits, const EngineListener* origin);
 
   // ...........................................................................
@@ -381,7 +388,8 @@ class Engine {
   bool restoreOnControl(const std::string& document, std::string* error);
   bool applyOnControl(const ShellPreset& preset, std::string* error);
   bool takesPreset(const ShellPreset& preset, std::string* error);
-  bool hasOwnNodes();
+  bool hasNode(const std::string& id) const;
+  bool hasOwnNodes() const;
   bool isEcho(const EngineParam& param, float plain);
   void forgetEchoes(uint32_t id);
   void park(uint32_t id, float value);

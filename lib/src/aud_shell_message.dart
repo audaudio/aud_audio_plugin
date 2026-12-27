@@ -401,7 +401,8 @@ final class AudShellSettings extends AudShellMessage {
 /// plugin sends the message only to an editor that opened the graph.
 ///
 /// The nodes behind the parameters the host shows can be connected otherwise
-/// but not removed.
+/// but not removed. What the editor creates as a temporary node is in no
+/// project of the host and goes when the connection of the editor ends.
 final class AudShellGraph extends AudShellMessage {
   /// Creates the message with its [body].
   const AudShellGraph(this.body, {super.instance});

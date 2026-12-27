@@ -6,7 +6,7 @@
 
 // The recorder of aud_audio_file and a sampler of aud_dsp_sampler in the graph
 // of an instance: an editor adds them, records what the host sends into the
-// plugin and plays the sampler alone.
+// plugin and plays the sampler alone. The project of the host never has them.
 
 #include <algorithm>
 #include <chrono>
@@ -196,6 +196,124 @@ int main() {
       expectEqual(std::string(begin), std::string("fLaC"));
       stream.close();
       std::filesystem::remove_all(folder);
+    });
+  });
+
+  group("the recorder of an editor", [] {
+    // A take that runs into a folder of its own.
+    struct Take {
+      Take() : folder(std::filesystem::temp_directory_path() / "aud_plugin_take") {
+        std::filesystem::remove_all(folder);
+        std::filesystem::create_directories(folder);
+        file = folder / "take.flac";
+        instance.send(R"({"kind": "open"})");
+      }
+      ~Take() { std::filesystem::remove_all(folder); }
+
+      // Five minutes, if nobody stops it.
+      void start() {
+        instance.send(R"({"kind": "edit", "id": 1, "edits": [
+            {"op": "create", "temporary": true, "node": {"id": "take",
+             "type": "aud.file.recorder",
+             "inputChannels": [2, 1, 1, 1, 1, 1, 1, 1]}},
+            {"op": "connect", "from": "graph", "to": "take"}]})");
+        instance.render(4);
+        instance.send(R"({"kind": "edit", "id": 2, "edits": [
+            {"op": "string", "node": "take", "key": "files", "value": ")" +
+                      file.generic_string() + R"("}]})");
+        instance.tell("/record",
+                      R"({"h": )" +
+                          std::to_string(instance.engine.samplePosition()) +
+                          R"(}, {"h": 14400000}, {"h": 0})");
+        renderUntil([&] { return std::filesystem::exists(file); });
+        expectEqual(std::filesystem::exists(file), true);
+        expectEqual(frames(), int64_t{0});
+      }
+
+      // Gives up after a second.
+      void renderUntil(const std::function<bool()>& isDone) {
+        for (int i = 0; i < 500 && !isDone(); ++i) {
+          instance.render(1);
+          std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+      }
+
+      bool isThere() {
+        int32_t node = -1;
+        instance.engine.run(
+            [&] { node = aud_host_node(instance.engine.host(), "take"); });
+        return node >= 0;
+      }
+
+      // How many frames the file says it has: none while it is written.
+      int64_t frames() const {
+        std::ifstream stream(file, std::ios::binary);
+        unsigned char head[26] = {};
+        if (!stream.read(reinterpret_cast<char*>(head), sizeof(head))) return 0;
+        int64_t count = head[21] & 0x0F;
+        for (int i = 22; i < 26; ++i) count = count << 8 | head[i];
+        return count;
+      }
+
+      std::filesystem::path folder;
+      std::filesystem::path file;
+      Instance instance;
+    };
+
+    test("is not in a project that is saved during the take", [] {
+      std::string saved;
+      {
+        Take take;
+        take.instance.send(R"({"kind": "edit", "id": 3, "edits": [
+            {"op": "create", "node": {"id": "osc",
+             "type": "aud.graph.oscillator"}},
+            {"op": "connect", "from": "osc", "to": "graph"}]})");
+        take.start();
+        saved = take.instance.engine.editedGraph();
+        expectEqual(take.isThere(), true);
+      }
+      expectEqual(saved.find("\"osc\"") != std::string::npos, true);
+      for (const char* part : {"\"take\"", "aud.file.recorder", "take.flac"}) {
+        expectEqual(saved.find(part), std::string::npos);
+      }
+      // The folder is gone by now, as on another machine.
+      Instance other;
+      std::string error;
+      expectEqual(other.engine.restoreGraph(saved, &error), true);
+      expectEqual(error, std::string());
+      expectEqual(other.render(16) > 0.1f, true);
+    });
+
+    test("ends its take when the editor goes", [] {
+      Take take;
+      take.start();
+      take.instance.render(100);
+      take.instance.session.reset();
+      expectEqual(take.isThere(), false);
+      // The file is complete as soon as the audio thread has let go of the node.
+      take.renderUntil([&] { return take.frames() > 0; });
+      const int64_t frames = take.frames();
+      expectEqual(frames >= 100 * kFrames && frames < 14400000, true);
+      take.instance.render(100);
+      expectEqual(take.frames(), frames);
+      expectEqual(take.instance.engine.editedGraph(), std::string());
+    });
+
+    test("leaves a project that was played with presets only what it is", [] {
+      Take take;
+      ShellPreset preset;
+      preset.id = "empty";
+      std::string error;
+      expectEqual(take.instance.engine.applyPreset(preset, &error), true);
+      take.start();
+      expectEqual(take.instance.engine.editedGraph(), std::string());
+      expectEqual(take.instance.engine.applyPreset(preset, &error), true);
+      // The host restores that project while the take runs.
+      expectEqual(take.instance.engine.restoreGraph("", &error, &preset), true);
+      expectEqual(take.isThere(), true);
+      expectEqual(take.instance.engine.editedGraph(), std::string());
+      take.instance.session.reset();
+      expectEqual(take.instance.engine.editedGraph(), std::string());
     });
   });
 

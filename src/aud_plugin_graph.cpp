@@ -193,6 +193,7 @@ GraphSession::~GraphSession() {
   // Behind every message that was received before.
   engine_.run([this] {
     endNotes();
+    removeTemporary();
     engine_.removeListener(this);
   });
 }
@@ -297,6 +298,15 @@ bool GraphSession::sendDocument(bool withTypes) {
   adopted_ = aud_graph_revision(engine_.graph());
   message.set("revision", Json::ofNumber(adopted_));
   message.set("document", std::move(document));
+  Json temporary = Json::ofArray();
+  const int32_t count = aud_host_num_nodes(host);
+  for (int32_t i = 0; i < count; ++i) {
+    const int32_t node = aud_host_node_at(host, static_cast<uint32_t>(i));
+    if (aud_host_is_temporary(host, node) == 1) {
+      temporary.push(Json::ofString(aud_host_node_id(host, node)));
+    }
+  }
+  message.set("temporary", std::move(temporary));
   Json types;
   if (withTypes &&
       jsonFrom(
@@ -321,6 +331,7 @@ void GraphSession::edit(const Json& message) {
     refuse(message, result.code, result.message);
     return;
   }
+  keepTemporary(*edits);
   Json answer = graphMessageOf("result");
   if (const Json* id = message.find("id")) answer.set("id", *id);
   answer.set("revision", Json::ofNumber(result.revision));
@@ -430,6 +441,37 @@ void GraphSession::endNotes() {
     aud_graph_send_event(engine_.graph(), node, &event, nullptr, 0);
   }
   held_.clear();
+}
+
+// Remembers the temporary nodes the edits have created.
+void GraphSession::keepTemporary(const Json& edits) {
+  AudHost* host = engine_.host();
+  for (const Json& edit : edits.array) {
+    if (edit.find("op")->string != "create") continue;
+    const int32_t node =
+        aud_host_node(host, edit.find("node")->find("id")->string.c_str());
+    if (aud_host_is_temporary(host, node) == 1) temporary_.insert(node);
+  }
+}
+
+// Removes the temporary nodes of the editor. One that was removed, or that went
+// with its document, has no id any more.
+void GraphSession::removeTemporary() {
+  Json edits = Json::ofArray();
+  for (const int32_t node : temporary_) {
+    const char* id = aud_host_node_id(engine_.host(), node);
+    if (id == nullptr) continue;
+    Json edit = Json::ofObject();
+    edit.set("op", Json::ofString("remove"));
+    edit.set("node", Json::ofString(id));
+    edits.push(std::move(edit));
+  }
+  temporary_.clear();
+  if (edits.array.empty()) return;
+  const GraphEdit result = engine_.editGraph(edits, this);
+  if (result.code != AUD_OK) {
+    logError("The nodes of the editor stay: " + result.message);
+  }
 }
 
 void GraphSession::refuse(const Json& message, int32_t code,

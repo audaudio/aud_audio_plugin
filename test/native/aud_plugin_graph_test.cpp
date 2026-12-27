@@ -15,6 +15,7 @@
 #include <fstream>
 #include <cmath>
 #include <functional>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -58,6 +59,13 @@ std::string added(const std::string& id, double amplitude, int bus) {
          "amplitude": )" +
          std::to_string(amplitude) + R"(}}}}, {"op": "connect", "from": ")" +
          id + R"(", "to": "out", "toBus": )" + std::to_string(bus) + "}";
+}
+
+// The same for the time of the editor only.
+std::string tried(const std::string& id, double amplitude, int bus) {
+  std::string edits = added(id, amplitude, bus);
+  return edits.insert(edits.find(R"(}, {"op": "connect")"),
+                      R"(, "temporary": true)");
 }
 
 std::string param(const std::string& node, const std::string& id, double value) {
@@ -189,6 +197,15 @@ std::string textOf(const Json& json, const char* key) {
 size_t nodesOf(const Json& document) {
   const Json* content = document.find("document");
   return content == nullptr ? 0 : content->find("nodes")->array.size();
+}
+
+// The ids of the nodes a document names as temporary.
+std::vector<std::string> temporaryOf(const Json& document) {
+  std::vector<std::string> ids;
+  const Json* list = document.find("temporary");
+  if (list == nullptr) return {"none is named"};
+  for (const Json& id : list->array) ids.push_back(id.string);
+  return ids;
 }
 
 }  // namespace
@@ -484,6 +501,163 @@ int main() {
       expectEqual(adopted >= last, true);
       stop = true;
       audio.join();
+    });
+  });
+
+  group("a temporary node", [] {
+    const std::vector<std::string> none;
+
+    test("leaves the project what it is and goes with its editor", [=] {
+      Opened opened;
+      int edited = 0;
+      int tries = 0;
+      EditObserver observer;
+      observer.edited = [&] { edited += 1; };
+      observer.temporarilyEdited = [&] { tries += 1; };
+      opened.engine.setEditObserver({}, observer);
+      Editor other(opened.engine);
+      other.send(R"({"kind": "open"})");
+      expectEqual(temporaryOf(other.next("document")), none);
+      auto editor = std::make_unique<Editor>(opened.engine);
+      editor->edit(1, tried("try", 0.5, 1) + ", " + param("try", "amplitude", 0.25));
+      expectEqual(editor->next("result").find("code") == nullptr, true);
+      expectNear(opened.render(16), 0.5, 1e-5);
+      const Json document = other.next("document");
+      expectEqual(nodesOf(document), 3u);
+      expectEqual(temporaryOf(document), std::vector<std::string>{"try"});
+      expectEqual(opened.engine.editedGraph(), std::string());
+      expectEqual(edited, 0);
+      expectEqual(tries, 1);
+      // The nodes of others stay, and so does one that took the id of its own.
+      other.edit(1, tried("mine", 0.125, 2));
+      expectEqual(other.next("result").find("code") == nullptr, true);
+      editor->edit(2, tried("gone", 0.5, 3));
+      editor->edit(3, R"({"op": "remove", "node": "gone"})");
+      editor->next("result");
+      editor->next("result");
+      other.edit(2, tried("gone", 0.0625, 3));
+      other.next("result");
+      const size_t heard = editor->count();
+      editor->session.setHearsTransport(false);
+      editor.reset();
+      expectEqual(heard, 0u);
+      const Json left = other.next("document");
+      expectEqual(nodesOf(left), 4u);
+      expectEqual(temporaryOf(left), (std::vector<std::string>{"mine", "gone"}));
+      expectNear(opened.render(16), 0.4375, 1e-5);
+      expectEqual(opened.engine.editedGraph(), std::string());
+      expectEqual(edited, 0);
+    });
+
+    test("is not in the state of an edited graph", [] {
+      Opened opened;
+      auto editor = std::make_unique<Editor>(opened.engine);
+      editor->edit(1, added("two", 0.5, 1));
+      editor->next("result");
+      const std::string saved = opened.engine.editedGraph();
+      editor->edit(2, tried("try", 1, 2));
+      editor->next("result");
+      expectEqual(opened.engine.editedGraph(), saved);
+      expectNear(opened.render(16), 1.75, 1e-5);
+      // A host that restores what plays does not end what the editor does.
+      std::string error;
+      expectEqual(opened.engine.restoreGraph(saved, &error), true);
+      expectNear(opened.render(16), 1.75, 1e-5);
+      editor.reset();
+      expectNear(opened.render(16), 0.75, 1e-5);
+      expectEqual(opened.engine.editedGraph(), saved);
+    });
+
+    test("ends with the graph another state replaces", [] {
+      Opened opened;
+      Editor other(opened.engine);
+      other.send(R"({"kind": "open"})");
+      other.next("document");
+      std::string error;
+      {
+        Editor editor(opened.engine);
+        editor.edit(1, tried("two", 0.5, 1));
+        editor.next("result");
+        // The state brings a node of that name, which is no editor's.
+        Opened saved;
+        Editor maker(saved.engine);
+        maker.edit(1, added("two", 0.125, 1));
+        maker.next("result");
+        expectEqual(
+            opened.engine.restoreGraph(saved.engine.editedGraph(), &error), true);
+        expectNear(opened.render(16), 0.375, 1e-5);
+      }
+      expectNear(opened.render(16), 0.375, 1e-5);
+    });
+
+    test("is not there for a preset", [] {
+      Opened opened;
+      Editor editor(opened.engine);
+      std::string error;
+      // The graph of the bundle takes all it can, also a node it does not know.
+      editor.edit(1, tried("chorus", 0.5, 1));
+      editor.next("result");
+      ShellPreset preset = amplitude("loud", 1);
+      preset.nodes.push_back(
+          {"chorus", R"({"schema": 1, "type": "aud.graph.oscillator",
+                         "params": {"amplitude": 0}})"});
+      expectEqual(opened.engine.applyPreset(preset, &error), false);
+      expectEqual(error, std::string("preset loud, node chorus: unknown node"));
+      expectNear(opened.render(16), 1.5, 1e-5);
+      expectEqual(opened.engine.editedGraph(), std::string());
+      // An edited graph that lacks a node takes the rest: the temporary one
+      // does not make another sound of it.
+      editor.edit(2, param("osc", "amplitude", 0.25));
+      editor.next("result");
+      expectEqual(opened.engine.applyPreset(preset, &error), false);
+      expectNear(opened.render(16), 1.5, 1e-5);
+      // One that took the place of a node of the preset is no such node.
+      editor.edit(3, R"({"op": "remove", "node": "osc"}, )" +
+                         added("two", 0.125, 2) + ", " + tried("osc", 0.25, 0));
+      editor.next("result");
+      expectEqual(opened.engine.applyPreset(amplitude("loud", 1), &error), false);
+      expectEqual(error.find("osc is gone") != std::string::npos, true);
+      expectNear(opened.render(16), 0.875, 1e-5);
+    });
+
+    test("keeps a value that waits when a preset applies", [] {
+      Opened opened;
+      Editor editor(opened.engine);
+      editor.edit(1, tried("chorus", 0.5, 1));
+      editor.next("result");
+      opened.render(8);
+      // While the host renders nothing, a full queue holds the values back.
+      std::string edits;
+      for (int i = 0; i < 1100; ++i) {
+        edits += param("chorus", "amplitude", 0.0625) + ", ";
+      }
+      editor.edit(2, edits + param("chorus", "amplitude", 0.75));
+      expectEqual(editor.next("result").find("code") == nullptr, true);
+      ShellPreset preset;
+      preset.id = "wide";
+      preset.nodes = {
+          {"chorus", R"({"schema": 1, "type": "aud.graph.oscillator",
+                         "params": {"amplitude": 0}})"}};
+      std::string error;
+      expectEqual(opened.engine.applyPreset(preset, &error), false);
+      opened.render(4);
+      opened.engine.value(0);
+      expectNear(opened.render(16), 1, 1e-5);
+    });
+
+    test("leaves a project alone that did not load", [] {
+      Opened opened;
+      std::string error;
+      const std::string broken = R"({"schema": 1, "nodes": [{"id": "x",
+          "type": "aud.not.there"}]})";
+      expectEqual(opened.engine.restoreGraph(broken, &error), false);
+      {
+        Editor editor(opened.engine);
+        editor.edit(1, tried("try", 0.5, 1));
+        editor.next("result");
+        expectEqual(opened.engine.editedGraph(), broken);
+      }
+      expectEqual(opened.engine.editedGraph(), broken);
     });
   });
 

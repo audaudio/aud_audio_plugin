@@ -276,9 +276,12 @@ bool Engine::applyOnControl(const ShellPreset& preset, std::string* error) {
   if (isEdited_ && !takesPreset(preset, error)) return false;
   bool ok = true;
   for (const auto& [node, json] : preset.nodes) {
-    const int32_t result =
-        aud_host_apply_preset(host_, node.c_str(), json.data(), json.size());
-    if (result == AUD_ERROR_QUEUE_FULL || !parked_.empty()) {
+    const bool isThere = hasNode(node);
+    const int32_t result = isThere ? aud_host_apply_preset(host_, node.c_str(),
+                                                           json.data(),
+                                                           json.size())
+                                   : AUD_ERROR_NOT_FOUND;
+    if (isThere && (result == AUD_ERROR_QUEUE_FULL || !parked_.empty())) {
       parkPreset(node, json, result == AUD_ERROR_QUEUE_FULL);
     }
     if (result != AUD_OK && result != AUD_ERROR_QUEUE_FULL) {
@@ -287,7 +290,7 @@ bool Engine::applyOnControl(const ShellPreset& preset, std::string* error) {
       ok = false;
       if (error != nullptr) {
         *error = "preset " + preset.id + ", node " + node + ": " +
-                 aud_host_last_error(host_);
+                 (isThere ? aud_host_last_error(host_) : "unknown node");
       }
     }
   }
@@ -305,7 +308,7 @@ bool Engine::takesPreset(const ShellPreset& preset, std::string* error) {
   std::string missing;
   std::string refused;
   for (const auto& [node, json] : preset.nodes) {
-    if (aud_host_node(host_, node.c_str()) < 0) {
+    if (!hasNode(node)) {
       missing = node;
     } else if (aud_host_check_preset(host_, node.c_str(), json.data(),
                                      json.size()) != AUD_OK) {
@@ -321,18 +324,23 @@ bool Engine::takesPreset(const ShellPreset& preset, std::string* error) {
   return false;
 }
 
+// Whether the graph has the node for a preset, which knows no temporary ones.
+bool Engine::hasNode(const std::string& id) const {
+  const int32_t node = aud_host_node(host_, id.c_str());
+  return node >= 0 && aud_host_is_temporary(host_, node) == 0;
+}
+
 // Whether the graph has nodes the document of the plugin does not have.
-bool Engine::hasOwnNodes() {
-  size_t size = 0;
-  aud_host_describe(host_, nullptr, 0, &size);
-  std::string document(size + 1, '\0');
-  if (aud_host_describe(host_, &document[0], document.size(), &size) != AUD_OK) {
-    return true;
+bool Engine::hasOwnNodes() const {
+  const int32_t count = aud_host_num_nodes(host_);
+  for (int32_t i = 0; i < count; ++i) {
+    const int32_t node = aud_host_node_at(host_, static_cast<uint32_t>(i));
+    if (aud_host_is_temporary(host_, node) == 0 &&
+        openedNodes_.count(aud_host_node_id(host_, node)) == 0) {
+      return true;
+    }
   }
-  document.resize(size);
-  const std::set<std::string> nodes = nodesOf(document);
-  return !std::includes(openedNodes_.begin(), openedNodes_.end(),
-                        nodes.begin(), nodes.end());
+  return false;
 }
 
 // .............................................................................
@@ -590,8 +598,9 @@ GraphEdit Engine::editGraph(const aud::Json& edits,
   }
   parkRefused(edits, &result);
   lastEditNs_ = aud_clock_now_ns();
-  if (!edits.array.empty()) refusedDocument_.clear();
-  isEdited_ = isEdited_ || !edits.array.empty();
+  const bool isSaved = aud_host_changed_document(host_) == 1;
+  if (isSaved) refusedDocument_.clear();
+  isEdited_ = isEdited_ || isSaved;
   for (size_t i = 0; i < edits.array.size(); ++i) {
     const aud::Json& edit = edits.array[i];
     if (edit.find("op")->string != "param" ||
@@ -609,7 +618,8 @@ GraphEdit Engine::editGraph(const aud::Json& edits,
     if (observer_.hostParamSet) observer_.hostParamSet(id, plain);
   }
   if (!edits.array.empty()) {
-    if (observer_.edited) observer_.edited();
+    const auto& tell = isSaved ? observer_.edited : observer_.temporarilyEdited;
+    if (tell) tell();
     tellListeners(origin);
   }
   return result;
