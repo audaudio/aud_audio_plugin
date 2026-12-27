@@ -1,14 +1,10 @@
 # Changelog
 
-## Unreleased
+## 1.3.0 - 2026-12-27
 
 ### Removed
 
 - Remove the temporary nodes of an editor with its session
-
-Keep them out of the state, of presets and of what counts as edited
-Keep a project that did not load while an editor only tries something
-Co-Authored-By: Claude Opus 5.6 [noreply@anthropic.com](mailto:noreply@anthropic.com)
 
 ## 1.2.0 - 2026-12-26
 
@@ -57,7 +53,6 @@ Co-Authored-By: Claude Opus 5.6 [noreply@anthropic.com](mailto:noreply@anthropic
 - Add the blog post of this change, in English and German
 
 - Bring the README to the README template, in English and German
-
 
 ## 0.1.0 - 2026-10-26
 
