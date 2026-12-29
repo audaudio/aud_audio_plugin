@@ -4,8 +4,37 @@
 
 ### Changed
 
-- Upgrade the SDK, the dependencies and the DNA
 - Use placeholder names in the docs and tests
+
+## 1.3.0 - 2026-12-27
+
+### Removed
+
+- Remove the temporary nodes of an editor with its session
+
+## 1.2.0 - 2026-12-26
+
+### Changed
+
+- Record the input of a plugin
+- Let an editor play one node
+
+## 1.1.1 - 2026-12-26
+
+### Changed
+
+- Compile every vendored source of the effects
+
+## 1.1.0 - 2026-12-26
+
+### Changed
+
+- Upgrade the SDK, the dependencies and the DNA
+- Let an editor change the graph of its instance
+- Tell editors the transport and play their MIDI at a time
+- Share a folder between an app and its plugins
+- Describe the graph session and version 4 of the protocol
+- Keep a graph that does not load in the project
 
 ## 1.0.0 - 2026-11-14
 
@@ -30,7 +59,6 @@
 - Add the blog post of this change, in English and German
 
 - Bring the README to the README template, in English and German
-
 
 ## 0.1.0 - 2026-10-26
 

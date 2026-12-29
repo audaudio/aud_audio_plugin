@@ -59,8 +59,29 @@ It prints:
 
 ```text
 70
-[AudShellHello({type: hello, instance: 0, token: abc, pid: 4711, version: 3})]
+[AudShellHello({type: hello, instance: 0, token: abc, pid: 4711, version: 4})]
 ```
+
+An editor changes the graph of its plugin instance with the calls an app uses on
+its own graph, once the welcome names version 4 of the protocol:
+
+```dart
+final graph = await AudRemoteGraph.open(AudShellGraph.link(messages, send));
+```
+
+- `AudShellTransport` tells the editor tempo, beat and sample position of the
+  graph while its view is open
+- `AudShellMidi` plays at such a sample position with `at`, and only at the
+  host's MIDI output with `hostOnly`
+- `graph.sendMidi` plays one node alone, which neither the host nor another node
+  hears; what is held ends with the connection of the editor
+- A node an editor needs only for itself, e.g. a recorder or a preview, is created
+  with `graph.createNode(..., isTemporary: true)`: no project has it, the graph does
+  not count as changed for it, and it goes with the connection of the editor, also
+  when the window closes without a word to it
+- `AudShellSettings` takes 4 MB; plugins before version 4 keep 256 KB
+- `AudSharedFolder.path` gives an app the folder its plugins find at
+  `shared:<path>`
 
 ## Limitations
 
@@ -69,6 +90,19 @@ It prints:
 - The C++ core builds on macOS, iOS and Windows only
 - The Dart package holds the shell protocol only, not the engine; the
   engine is reached through a shell's build of the C++ core
+
+- The nodes behind the parameters a host shows can be connected otherwise by an
+  edit but not removed
+- A graph an editor has changed takes a preset as a whole or not at all. It takes
+  none when nodes of the preset are gone and others are there. Temporary nodes do not
+  count, and no preset reaches them
+- Another state of the project replaces the whole graph, and the temporary nodes with
+  it; the state that plays already leaves them
+- Edits may make a graph document 12 MB long; an edit that creates a node or
+  sets a text is refused below `memoryReserveMB` of free memory on iOS
+- A project whose graph does not load, e.g. for a missing file, plays the graph
+  of the plugin with the preset and keeps its own; an edit or another preset
+  replaces it
 
 ## Documentation
 
@@ -85,16 +119,21 @@ It prints:
   diagnostics with the sample cache's use in the log (`aud_plugin_engine`);
   `plugin.json`, the graph document, the presets and the state of an instance
   (`aud_plugin_settings`, see [doc/plugin-config.md](doc/plugin-config.md));
+  the graph in the hands of an editor, its adoption, node messages and the
+  transport (`aud_plugin_graph`); the editor's MIDI with its times
+  (`aud_plugin_editor_midi`);
   a host's MIDI as UMP events (`aud_plugin_midi`) and its transport as the
   graph's (`aud_plugin_transport`); the content locations around a plugin's
   bundle and the system's log (`aud_plugin_bundle`); the node packages of a
   build (`aud_plugin_packages`). macOS, iOS and Windows.
 - **Build (`scripts/plugin-build.js`).** A Node module a shell's build tool
   requires through the package config: the core's sources, the recipes that
-  compile the node packages `aud_dsp_sampler`, `aud_dsp_effects` and
-  `aud_audio_script` from their sources (build-001), the generated
+  compile the node packages `aud_dsp_sampler`, `aud_dsp_effects`,
+  `aud_audio_script` and `aud_audio_file`, the recorder of a plugin with an
+  input, from their sources (build-001), the generated
   registration of the packages, flags, and a compile cache keyed by sources,
-  flags and headers.
+  flags and headers. A native test links the packages of all recipes, so
+  that a source a recipe misses is found here.
 - **Dart (`lib/`).** The messages of the shell protocol between a plugin and
   its editor (`AudShellMessage`) and their framing (`AudShellCodec`).
 
@@ -120,8 +159,10 @@ dart test
 ```
 
 `test-native.js` builds and runs the native unit tests of `test/native` on
-macOS and Windows; `node --test` runs those of `scripts/plugin-build.js`,
-`dart test` those of the shell protocol.
+macOS and Windows, one of which links the node packages of all recipes;
+`node --test` runs those of `scripts/plugin-build.js`, `dart test` those of
+the shell protocol and the native ones. A package with a new recipe also
+becomes a dev dependency, so that the native test finds it.
 
 ## License
 

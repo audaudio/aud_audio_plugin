@@ -62,8 +62,30 @@ Es gibt aus:
 
 ```text
 70
-[AudShellHello({type: hello, instance: 0, token: abc, pid: 4711, version: 3})]
+[AudShellHello({type: hello, instance: 0, token: abc, pid: 4711, version: 4})]
 ```
+
+Ein Editor ändert den Graphen seiner Plugin-Instanz mit den Aufrufen, die eine App
+für ihren eigenen Graphen nutzt, sobald die Begrüßung Version 4 des Protokolls
+nennt:
+
+```dart
+final graph = await AudRemoteGraph.open(AudShellGraph.link(messages, send));
+```
+
+- `AudShellTransport` nennt dem Editor Tempo, Beat und Sample-Position des
+  Graphen, solange seine Ansicht offen ist
+- `AudShellMidi` spielt mit `at` an einer solchen Sample-Position und mit
+  `hostOnly` nur am MIDI-Ausgang des Hosts
+- `graph.sendMidi` spielt einen Knoten allein, ohne dass der Host oder ein anderer
+  Knoten es hört; was gehalten wird, endet mit der Verbindung des Editors
+- Einen Knoten, den ein Editor nur für sich braucht, etwa einen Rekorder oder eine
+  Vorschau, legt er mit `graph.createNode(..., isTemporary: true)` an: Kein Projekt
+  enthält ihn, der Graph gilt seinetwegen nicht als geändert, und er geht mit der
+  Verbindung des Editors, auch wenn das Fenster schließt, ohne dass der es erfährt
+- `AudShellSettings` fasst 4 MB; Plugins vor Version 4 behalten 256 KB
+- `AudSharedFolder.path` gibt einer App den Ordner, den ihre Plugins unter
+  `shared:<path>` finden
 
 ## Grenzen
 
@@ -72,6 +94,20 @@ Es gibt aus:
 - Der C++-Kern baut nur auf macOS, iOS und Windows
 - Das Dart-Paket enthält nur das Shell-Protokoll, nicht die Engine; die
   Engine erreicht man über den Build des C++-Kerns einer Shell
+
+- Die Knoten hinter den Parametern, die ein Host zeigt, lassen sich anders
+  verbinden, aber nicht entfernen
+- Ein Graph, den ein Editor geändert hat, nimmt ein Preset ganz oder gar nicht. Er
+  nimmt keines, wenn Knoten des Presets fehlen und andere da sind. Vorübergehende
+  Knoten zählen dabei nicht, und kein Preset erreicht sie
+- Ein anderer Zustand des Projekts ersetzt den ganzen Graphen und mit ihm die
+  vorübergehenden Knoten; der Zustand, der schon spielt, lässt sie stehen
+- Änderungen dürfen ein Graph-Dokument auf 12 MB bringen; unter iOS wird eine
+  Änderung, die einen Knoten anlegt oder einen Text setzt, abgelehnt, wenn weniger
+  als `memoryReserveMB` Speicher frei ist
+- Ein Projekt, dessen Graph nicht lädt, etwa weil eine Datei fehlt, spielt den
+  Graphen des Plugins mit dem Preset und behält seinen eigenen; eine Änderung
+  oder ein anderes Preset ersetzt ihn
 
 ## Dokumentation
 
@@ -96,10 +132,12 @@ Es gibt aus:
   Node-Pakete eines Builds (`aud_plugin_packages`). macOS, iOS und Windows.
 - **Build (`scripts/plugin-build.js`).** Ein Node-Modul, das das Build-Tool
   einer Shell über die Package-Config lädt: die Quellen des Kerns, die
-  Rezepte, die die Node-Pakete `aud_dsp_sampler`, `aud_dsp_effects` und
-  `aud_audio_script` aus ihren Quellen kompilieren (build-001), die
+  Rezepte, die die Node-Pakete `aud_dsp_sampler`, `aud_dsp_effects`,
+  `aud_audio_script` und `aud_audio_file`, den Rekorder eines Plugins mit
+  Eingang, aus ihren Quellen kompilieren (build-001), die
   generierte Registrierung der Pakete, Flags und ein Compile-Cache, der von
-  Quellen, Flags und Headern abhängt.
+  Quellen, Flags und Headern abhängt. Ein nativer Test linkt die Pakete
+  aller Rezepte, sodass eine Quelle, die einem Rezept fehlt, hier auffällt.
 - **Dart (`lib/`).** Die Nachrichten des Shell-Protokolls zwischen einem
   Plugin und seinem Editor (`AudShellMessage`) und ihre Rahmung
   (`AudShellCodec`).
@@ -126,8 +164,10 @@ dart test
 ```
 
 `test-native.js` baut und startet die nativen Unit-Tests von `test/native`
-auf macOS und Windows; `node --test` startet die von
-`scripts/plugin-build.js`, `dart test` die des Shell-Protokolls.
+auf macOS und Windows, einer davon linkt die Node-Pakete aller Rezepte;
+`node --test` startet die von `scripts/plugin-build.js`, `dart test` die des
+Shell-Protokolls und die nativen. Ein Paket mit einem neuen Rezept wird auch
+Dev-Abhängigkeit, damit der native Test es findet.
 
 ## Lizenz
 

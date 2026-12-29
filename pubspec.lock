@@ -37,20 +37,56 @@ packages:
     dependency: "direct main"
     description:
       path: "."
-      resolved-ref: "13762d74b72a963b6686234e9f3e27cc831c439c"
+      resolved-ref: d492b538659a9f2a662f6515fdd71f2c78388e8e
       tag-pattern: "{{version}}"
       url: "git@github.com:audaudio/aud_audio_core.git"
     source: git
-    version: "1.0.0"
+    version: "1.1.0"
+  aud_audio_file:
+    dependency: "direct dev"
+    description:
+      path: "."
+      resolved-ref: "20fdd7bfd67683068a922297ff85af0fc0b3db6f"
+      tag-pattern: "{{version}}"
+      url: "git@github.com:audaudio/aud_audio_file.git"
+    source: git
+    version: "1.2.2"
   aud_audio_graph:
     dependency: "direct main"
     description:
       path: "."
-      resolved-ref: "436c4582f06dea6fe7abb666da9b23c6edd2acb9"
+      resolved-ref: "25485115ae8837cb13c6ebea26e97d116df21dd5"
       tag-pattern: "{{version}}"
       url: "git@github.com:audaudio/aud_audio_graph.git"
     source: git
-    version: "1.0.0"
+    version: "1.5.0"
+  aud_audio_script:
+    dependency: "direct dev"
+    description:
+      path: "."
+      resolved-ref: "8523a7f1979b9837ad8390cb9b3f12773e0a6e7a"
+      tag-pattern: "{{version}}"
+      url: "git@github.com:audaudio/aud_audio_script.git"
+    source: git
+    version: "1.1.0"
+  aud_dsp_effects:
+    dependency: "direct dev"
+    description:
+      path: "."
+      resolved-ref: "05d3bdab61e8830f20cb6d9a1b40acaf17360a6a"
+      tag-pattern: "{{version}}"
+      url: "git@github.com:audaudio/aud_dsp_effects.git"
+    source: git
+    version: "1.2.0"
+  aud_dsp_sampler:
+    dependency: "direct dev"
+    description:
+      path: "."
+      resolved-ref: "5257b0bbe9f94781f3e86727ab2586bd74988e5f"
+      tag-pattern: "{{version}}"
+      url: "git@github.com:audaudio/aud_dsp_sampler.git"
+    source: git
+    version: "1.1.0"
   aud_midi_standard:
     dependency: "direct overridden"
     description:
@@ -210,7 +246,7 @@ packages:
     source: hosted
     version: "0.6.1"
   ffi:
-    dependency: transitive
+    dependency: "direct main"
     description:
       name: ffi
       sha256: "6d7fd89431262d8f3125e81b50d3847a091d846eafcd4fdb88dd06f36d705a45"
@@ -233,6 +269,14 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "4.2.0"
+  gg_quickjs:
+    dependency: transitive
+    description:
+      name: gg_quickjs
+      sha256: "9c25a3b090b41f5e971b436a35ada97bb2828141cb272f37d511b5f8868d8f98"
+      url: "https://pub.dev"
+    source: hosted
+    version: "0.1.0"
   glob:
     dependency: transitive
     description:

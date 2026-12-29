@@ -17,7 +17,8 @@ format, e.g. its identity, to `plugin.json` and reads them itself.
   // The node packages compiled into the plugin and registered with its
   // graph, in this order (scripts/plugin-build.js has a recipe for each);
   // the graph's own nodes are always there.
-  "packages": ["aud_dsp_sampler", "aud_dsp_effects", "aud_audio_script"],
+  "packages": ["aud_dsp_sampler", "aud_dsp_effects", "aud_audio_script",
+               "aud_audio_file"],
   // The graph document and the presets, next to this file.
   "document": "document.json",
   "presets": "presets.json",
@@ -30,10 +31,21 @@ format, e.g. its identity, to `plugin.json` and reads them itself.
   //   app:<bundle id>:<path>   inside the installed app with that id
   //                            (macOS)
   //   bundle:<path>            inside the plugin's own bundle
+  //   shared:<path>            inside the folder the app shares with its
+  //                            plugins: the container of `appGroup` on
+  //                            Apple's platforms,
+  //                            %LOCALAPPDATA%\<vendor>\<name> on Windows.
+  //                            Assets of the document may name it as well
   "content": [
     "containing-app:Contents/Resources/sounds",
     "app:com.example.synth:Contents/Resources/sounds"
   ],
+  // 1 for an audio input; the document then has "inputChannels": [2]. 0 by
+  // default. A project saved before the plugin had one still loads. With the
+  // package aud_audio_file an editor can record it.
+  "inputs": 0,
+  // The memory in MB an edit of the graph leaves free on iOS; 64 by default.
+  "memoryReserveMB": 64,
   // The voice budget of aud_dsp_sampler for the process; 0 lifts it.
   "voiceBudget": 0,
   // Whether the transport runs on at the host's tempo while the host is
@@ -56,7 +68,7 @@ format, e.g. its identity, to `plugin.json` and reads them itself.
   // host's generic view.
   "editor": "Example Editor.app",
   // The app group of the app the plugin ships in, which a sandboxed editor
-  // shares with the plugin.
+  // shares with the plugin, and whose container is `shared:`.
   "appGroup": "TEAMID.com.example.synth",
   // The editor's size in points when a host opens it, and the smallest the
   // host may make it.

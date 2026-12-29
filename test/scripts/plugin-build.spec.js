@@ -74,6 +74,24 @@ describe('recipesOf(names, packageSrc)', () => {
     assert.deepEqual(sampler.includes, [src, path.join(sfizz, 'src')]);
     fs.rmSync(path.dirname(src), { recursive: true });
   });
+
+  it('lists every vendored source of aud_dsp_effects', () => {
+    const src = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'plugin-build-')), 'src');
+    const dunne = path.join(src, 'third_party', 'dunne_audio_kit');
+    const freeverb = path.join(src, 'third_party', 'freeverb');
+    const files = [
+      path.join(src, 'aud_chorus_node.cpp'),
+      path.join(dunne, 'ModulatedDelay.cpp'),
+      path.join(dunne, 'StereoDelay.cpp'),
+      path.join(freeverb, 'comb.cpp'),
+    ];
+    for (const dir of [dunne, freeverb]) fs.mkdirSync(dir, { recursive: true });
+    for (const file of [...files, path.join(dunne, 'StereoDelay.h')]) fs.writeFileSync(file, '');
+    const [effects] = build.recipesOf(['aud_dsp_effects'], () => src);
+    assert.deepEqual(effects.sources, files);
+    assert.deepEqual(effects.includes, [src, freeverb, dunne]);
+    fs.rmSync(path.dirname(src), { recursive: true });
+  });
 });
 
 describe('packagesSource(packageRecipes)', () => {
