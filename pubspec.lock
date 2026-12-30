@@ -46,11 +46,11 @@ packages:
     dependency: "direct dev"
     description:
       path: "."
-      resolved-ref: "20fdd7bfd67683068a922297ff85af0fc0b3db6f"
+      resolved-ref: a308cb43d7f504fd4a95445722da7aa1ec1ecf6b
       tag-pattern: "{{version}}"
       url: "git@github.com:audaudio/aud_audio_file.git"
     source: git
-    version: "1.2.2"
+    version: "1.2.3"
   aud_audio_graph:
     dependency: "direct main"
     description:
@@ -164,7 +164,7 @@ packages:
       path: "../dna_audanika"
       relative: true
     source: path
-    version: "0.1.0"
+    version: "0.1.1"
   dna_blog:
     dependency: transitive
     description:

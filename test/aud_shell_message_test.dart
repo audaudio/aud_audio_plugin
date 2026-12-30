@@ -247,6 +247,81 @@ void main() {
     (const AudShellShow(instance: 2), {'type': 'show', 'instance': 2}),
     (const AudShellHide(instance: 2), {'type': 'hide', 'instance': 2}),
     (const AudShellRemove(instance: 2), {'type': 'remove', 'instance': 2}),
+    (
+      const AudShellWelcome(
+        instance: 3,
+        name: 'Ports',
+        params: [],
+        width: 1024,
+        height: 640,
+        scale: 1,
+        midiPorts: 64,
+        hasRemoteInput: true,
+      ),
+      {
+        'type': 'welcome',
+        'instance': 3,
+        'name': 'Ports',
+        'params': <Object?>[],
+        'width': 1024,
+        'height': 640,
+        'scale': 1,
+        'version': audShellProtocolVersion,
+        'presets': <Object?>[],
+        'preset': -1,
+        'settings': '',
+        'midiPorts': 64,
+        'hasRemoteInput': true,
+      },
+    ),
+    (
+      const AudShellMidi([0xB0, 1, 64], at: 96, port: 12, instance: 3),
+      {
+        'type': 'midi',
+        'instance': 3,
+        'bytes': [0xB0, 1, 64],
+        'at': 96,
+        'port': 12,
+      },
+    ),
+    (
+      const AudShellPortNames(['Bass', 'Drums'], instance: 3),
+      {
+        'type': 'portNames',
+        'instance': 3,
+        'names': ['Bass', 'Drums'],
+      },
+    ),
+    (
+      const AudShellRemoteMidi([
+        AudShellRemoteEvent([0x90, 60, 100], 4800),
+        AudShellRemoteEvent([0xE0, 0, 64], 4810),
+      ], instance: 3),
+      {
+        'type': 'remoteMidi',
+        'instance': 3,
+        'events': [
+          {
+            'bytes': [0x90, 60, 100],
+            'at': 4800,
+          },
+          {
+            'bytes': [0xE0, 0, 64],
+            'at': 4810,
+          },
+        ],
+      },
+    ),
+    (
+      const AudShellMidiStatus(refused: 2, late: 1, remoteLost: 3, instance: 3),
+      {
+        'type': 'midiStatus',
+        'instance': 3,
+        'refused': 2,
+        'late': 1,
+        'remoteLost': 3,
+      },
+    ),
     (const AudShellClose(), {'type': 'close'}),
   ];
 
@@ -348,6 +423,31 @@ void main() {
         'version': 2,
       });
       expect(welcome.settings, isEmpty);
+    });
+  });
+
+  group('AudShellWelcome.fromJson(json) of a plugin before version 5', () {
+    test('names no ports and no remote input', () {
+      final welcome = AudShellWelcome.fromJson({
+        'type': 'welcome',
+        'name': 'old',
+        'params': <Object?>[],
+        'width': 100,
+        'height': 100,
+        'scale': 1,
+        'version': 4,
+      });
+      expect(welcome.midiPorts, 0);
+      expect(welcome.hasRemoteInput, isFalse);
+    });
+  });
+
+  group('AudShellMidiStatus.fromJson(json)', () {
+    test('defaults every count to 0', () {
+      final status = AudShellMidiStatus.fromJson({'type': 'midiStatus'});
+      expect(status.refused, 0);
+      expect(status.late, 0);
+      expect(status.remoteLost, 0);
     });
   });
 

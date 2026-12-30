@@ -6,6 +6,19 @@
 
 - Use placeholder names in the docs and tests
 
+## 1.4.0 - 2026-12-30
+
+### Changed
+
+- Give an instance MIDI ports in its configuration
+- Send editor MIDI to one output and count what is lost
+- Hand the second MIDI input to the editor
+- Describe MIDI ports and the second input
+
+### Removed
+
+- Pass the tests and their coverage on Windows
+
 ## 1.3.0 - 2026-12-27
 
 ### Removed
