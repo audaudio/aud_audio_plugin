@@ -74,7 +74,8 @@ final graph = await AudRemoteGraph.open(AudShellGraph.link(messages, send));
 ```
 
 - `AudShellTransport` nennt dem Editor Tempo, Beat und Sample-Position des
-  Graphen, solange seine Ansicht offen ist
+  Graphen, solange seine Ansicht offen ist, und die ganze Zeit einem Editor, der ohne
+  Ansicht bleibt
 - `AudShellMidi` spielt mit `at` an einer solchen Sample-Position und mit
   `hostOnly` nur am MIDI-Ausgang des Hosts
 - Ein Plugin kann bis zu 255 MIDI-Ausgänge hinter „MIDI Out“ haben, `midiPorts`
@@ -183,7 +184,8 @@ dart test
 ```
 
 `test-native.js` baut und startet die nativen Unit-Tests von `test/native`
-auf macOS und Windows, einer davon linkt die Node-Pakete aller Rezepte;
+auf macOS und Windows, einer davon linkt die Node-Pakete aller Rezepte, und mit
+`--tsan` unter ThreadSanitizer auf macOS;
 `node --test` startet die von `scripts/plugin-build.js`, `dart test` die des
 Shell-Protokolls und die nativen. Ein Paket mit einem neuen Rezept wird auch
 Dev-Abhängigkeit, damit der native Test es findet.

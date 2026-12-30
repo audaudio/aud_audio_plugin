@@ -70,7 +70,7 @@ final graph = await AudRemoteGraph.open(AudShellGraph.link(messages, send));
 ```
 
 - `AudShellTransport` tells the editor tempo, beat and sample position of the
-  graph while its view is open
+  graph while its view is open, and all the time to an editor that stays without one
 - `AudShellMidi` plays at such a sample position with `at`, and only at the
   host's MIDI output with `hostOnly`
 - `graph.sendMidi` plays one node alone, which neither the host nor another node

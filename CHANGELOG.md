@@ -6,6 +6,7 @@
 
 - Let an editor stay without a view
 - Reach an editor that stays and lose no end of a note
+- Play what is late before what plays at once
 
 ## 1.4.0 - 2026-12-30
 
@@ -73,6 +74,7 @@
 - Add the blog post of this change, in English and German
 
 - Bring the README to the README template, in English and German
+
 
 ## 0.1.0 - 2026-10-26
 

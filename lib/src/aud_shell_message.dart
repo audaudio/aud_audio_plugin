@@ -1081,8 +1081,9 @@ final class AudShellHide extends AudShellMessage {
 
 // #############################################################################
 /// To the plugin: the answer to [AudShellHide] (version 6). The editor has left
-/// the window of the view, so that the host can take it away. An editor that
-/// stays and does not answer within 300 ms is ended and started again.
+/// the window of the view, so that the host can take it away. Where the editor
+/// shares a window with the host, as on Windows, one that stays and does not
+/// answer within 300 ms is ended and started again.
 final class AudShellHidden extends AudShellMessage {
   /// Creates the message.
   const AudShellHidden({super.instance});

@@ -103,6 +103,14 @@ int main() {
       p.play({0x90, 60, 100}, 1000);
       expectEqual(p.block(256), Heard({"1024:90 60"}));
     });
+    test("sounds behind what is late when it has no time", [] {
+      Player p;
+      p.block(1000);
+      p.play({0x90, 60, 100}, 500);
+      p.play({0x80, 60, 0});
+      p.play({0x90, 61, 100}, 1010);
+      expectEqual(p.block(64), Heard({"1000:90 60", "1000:80 60", "1010:90 61"}));
+    });
     test("refuses a time too far ahead", [] {
       Player p;
       p.until(1024, 256);
@@ -332,6 +340,41 @@ int main() {
       expectEqual(p.until(64 * 7, 64),
                   Heard({"64:80 60h p1", "128:80 61h p1", "192:80 62h p3",
                          "256:b0 64h p1", "320:90 70h p2"}));
+    });
+    test("gets a timed note before an end that is sent at once", [] {
+      Player p;
+      p.midi.prepare(1);
+      p.room = 1;
+      // The list is full when the second note is due.
+      p.play({0x90, 60, 100}, 10, false, 1);
+      p.play({0x90, 61, 100}, 20, false, 1);
+      expectEqual(p.block(64), Heard({"10:90 60h p1"}));
+      // The editor stops, without a time.
+      p.play({0x80, 60, 0, 0x80, 61, 0}, std::nullopt, false, 1);
+      expectEqual(p.until(64 * 5, 64),
+                  Heard({"64:90 61h p1", "128:80 60h p1", "192:80 61h p1"}));
+    });
+    test("gets a value at once before a later one that was due with it", [] {
+      Player p;
+      p.midi.prepare(1);
+      p.play({0xB0, 1, 6}, 74, false, 1);
+      p.block(64);
+      p.room = 0;
+      p.play({0xB0, 2, 5}, std::nullopt, false, 1);
+      expectEqual(p.block(64), Heard());
+      p.room = SIZE_MAX;
+      expectEqual(p.block(64), Heard({"128:b0 2h p1", "128:b0 1h p1"}));
+    });
+    test("gets what it refused before what was due behind it", [] {
+      Player p;
+      p.midi.prepare(1);
+      p.room = 1;
+      p.play({0x90, 60, 100, 0x90, 61, 100}, std::nullopt, false, 1);
+      p.play({0x90, 62, 100}, 10, false, 1);
+      expectEqual(p.block(64), Heard({"0:90 60h p1"}));
+      p.play({0x80, 62, 0}, std::nullopt, false, 1);
+      expectEqual(p.until(64 * 5, 64),
+                  Heard({"64:90 61h p1", "128:90 62h p1", "192:80 62h p1"}));
     });
     test("that takes nothing keeps nobody from playing later", [] {
       Player p;

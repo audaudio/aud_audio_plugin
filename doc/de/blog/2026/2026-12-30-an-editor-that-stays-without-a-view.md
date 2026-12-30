@@ -39,6 +39,8 @@ found in the LICENSE file in the root of this package.
   mehr nimmt: `EditorMidi::take` behält eine Nachricht, die der Host nicht nahm, und
   gibt sie mit dem nächsten Block weiter, in ihrer Reihenfolge. Das Ende einer
   gehaltenen Note fällt nie weg
+- Eine Nachricht ohne Zeit kommt hinter denen, die schon zu spät sind. Vorher endete eine
+  verspätete Note, die gleich beendet wurde, zuerst und begann danach
 - `Engine::publishRemote` gibt den zweiten MIDI-Eingang in ganzen Blöcken weiter, nach
   der Zeit, denn ein Host übergibt die Controller eines Blocks getrennt von seinen
   Noten. Der Control-Thread wacht einmal je Block auf

@@ -36,6 +36,8 @@ found in the LICENSE file in the root of this package.
 - An editor that plays without a view plays at any time, also when a host takes no
   more: `EditorMidi::take` keeps a message the host refused and hands it over with the
   next block, in its order. The end of a held note is never dropped
+- A message without a time comes behind those that are late already. Before, a note that
+  was late and ended at once was ended first and began then
 - `Engine::publishRemote` hands the second MIDI input over in whole blocks, by time,
   as a host gives the controllers of a block apart from its notes. The control thread
   wakes once a block

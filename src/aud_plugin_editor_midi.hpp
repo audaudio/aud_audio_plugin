@@ -111,40 +111,24 @@ class EditorMidi {
   // ...........................................................................
   // [realtime] Hands the messages of the block of `frames` frames at
   // `position` to `emit(message, offset)`, ordered by their offsets, and
-  // those of one time in the order they were played. An `emit` that returns
-  // false could not take the message, as the list of the host is full: it comes
-  // again with the next block, and all behind it.
+  // those of one time in the order they were played. What plays at once comes
+  // behind what is late already: the end of a note must not overtake its begin.
+  // An `emit` that returns false could not take the message, as the list of the
+  // host is full: it comes again with the next block, and all behind it.
   template <class Emit>
   void take(int64_t position, uint32_t frames, Emit emit) AUD_PLUGIN_NONBLOCKING {
     const uint32_t released = released_.load(std::memory_order_acquire);
     while (hasNext_ || queue_->pop(next_)) {
+      // The time of one without a time is the block it came with.
+      if (!hasNext_ && !next_.timed) next_.at = position;
       hasNext_ = true;
-      // The first message of a new editor: the old one is gone.
-      if (next_.editor != editor_ && !end(next_.editor, emit)) return;
-      if (!next_.timed) {
-        if (!send(next_.message, 0, emit)) return;
-      } else if (next_.editor < released) {
-        // It would only wait to be dropped below.
-        forget();
-      } else {
-        wait(next_);
-      }
+      if (!takeNext(position, released, emit)) return;
       hasNext_ = false;
     }
     // An editor may have gone since `released` was read; its successor's
     // messages have ended it above.
     if (editor_ < released && !end(released, emit)) return;
-    while (numWaiting_ > 0 &&
-           waiting_[0].at < position + static_cast<int64_t>(frames)) {
-      const int64_t offset = waiting_[0].at - position;
-      if (!send(waiting_[0].message,
-                offset > 0 ? static_cast<uint32_t>(offset) : 0, emit)) {
-        return;
-      }
-      if (offset < 0) late_.fetch_add(1, std::memory_order_relaxed);
-      popFirst();
-      forget();
-    }
+    takeDue(position, position + static_cast<int64_t>(frames), emit);
   }
 
  private:
@@ -198,6 +182,43 @@ class EditorMidi {
   bool send(const EditorMidiMessage& message, uint32_t offset, Emit& emit) {
     if (!isTaken(message, offset, emit)) return false;
     follow(message);
+    return true;
+  }
+
+  // Sends the message out of the queue behind what was due before it, or puts it
+  // to those that wait. False when it was not taken.
+  template <class Emit>
+  bool takeNext(int64_t position, uint32_t released, Emit& emit) {
+    // The first message of a new editor: the old one is gone.
+    if (next_.editor != editor_ && !end(next_.editor, emit)) return false;
+    // What waits of an editor that has gone is dropped.
+    const bool isGone = next_.editor < released;
+    if (!next_.timed) {
+      if (!isGone && !takeDue(position, next_.at, emit)) return false;
+      return send(next_.message, 0, emit);
+    }
+    if (isGone) {
+      forget();
+    } else {
+      wait(next_);
+    }
+    return true;
+  }
+
+  // Sends what is due before the sample position `until` with the block at
+  // `position`. False when some of it was not taken.
+  template <class Emit>
+  bool takeDue(int64_t position, int64_t until, Emit& emit) {
+    while (numWaiting_ > 0 && waiting_[0].at < until) {
+      const int64_t offset = waiting_[0].at - position;
+      if (!send(waiting_[0].message,
+                offset > 0 ? static_cast<uint32_t>(offset) : 0, emit)) {
+        return false;
+      }
+      if (offset < 0) late_.fetch_add(1, std::memory_order_relaxed);
+      popFirst();
+      forget();
+    }
     return true;
   }
 

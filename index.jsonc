@@ -14,7 +14,7 @@
     "Editor MIDI with a sample position or for the host only, transport for editors, audio input, the folder shared: of app and plugins (AudSharedFolder)",
     "Node build of the core, the graph and the node packages from a package config: recipes, cached objects, generated registration (build-001)",
     "Dart end of the shell protocol, version 6: AudShellMessage, AudShellGraph.link for an AudRemoteGraph, AudShellTransport, MIDI ports (AudShellPortNames, AudShellMidi.port, AudShellRemoteMidi, AudShellMidiStatus), an editor that stays without a view (editorLifetime, AudShellHidden), and the framing AudShellCodec",
-    "MIDI ports of an instance: midiPorts and remoteInput in plugin.json, names of the outputs (Ports) in the state, editor MIDI per output with counts (EditorMidi, midiStatus), the second input through a ring to the editor (RemoteMidi, Engine::pushRemote, remoteMidi)"
+    "MIDI ports of an instance: midiPorts and remoteInput in plugin.json, names of the outputs (Ports) in the state, editor MIDI per output with counts (EditorMidi, midiStatus), the second input through a ring to the editor in whole blocks (RemoteMidi, Engine::pushRemote and publishRemote, remoteMidi)"
   ],
   "interfaces": {
     "uses": {

@@ -33,7 +33,8 @@
 // version meets no message it does not know.
 //
 // The session also sends an editor of version 4 the message `transport`
-// (AudShellTransport) while a view of it is open, and one of version 5 the
+// (AudShellTransport) while a view of it is open or, for one that stays without
+// a view, as long as it runs, and one of version 5 the
 // message `midiStatus` (AudShellMidiStatus) when a count of its MIDI changed,
 // and `remoteMidi` (AudShellRemoteMidi) with what arrived at the second MIDI
 // input.
@@ -95,7 +96,7 @@ class GraphSession : public EngineListener {
 
   // ...........................................................................
   // [non-realtime] Whether the editor hears the transport: one whose hello
-  // names version 4 or later, while a view of it is open.
+  // names version 4 or later, while a view of it is open or it stays without one.
   void setHearsTransport(bool hears);
 
   // ...........................................................................
