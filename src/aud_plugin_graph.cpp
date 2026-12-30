@@ -7,8 +7,10 @@
 #include "aud_plugin_graph.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <cstdint>
 #include <cstring>
+#include <iterator>
 #include <limits>
 #include <string>
 #include <utility>
@@ -180,11 +182,41 @@ class RecordReader {
   uint32_t at_ = 0;
 };
 
+// The cancel ids of a graph are shared by all who play it. Each session has a
+// range of its own for the MIDI of its editor, so that it takes back what it sent
+// ahead and nothing of others: the top bit, the number of the session and the id
+// the editor gave, 0 for none.
+constexpr uint32_t kSessionIds = 0x80000000u;
+constexpr uint32_t kSessionShift = 24;
+constexpr uint32_t kSessions = 0x7F;
+constexpr uint32_t kEditorIds = 0xFFFFFF;
+
+uint32_t nextFirstId() {
+  static std::atomic<uint32_t> sessions{0};
+  return kSessionIds | (sessions.fetch_add(1) & kSessions) << kSessionShift;
+}
+
+// The notes a session keeps before it looks for those that are over.
+constexpr size_t kKept = 256;
+
+// Whether an entry of a message is missing or a whole number in a range.
+bool fits(const Json* value, int64_t lowest, int64_t highest) {
+  return value == nullptr || (value->isInteger() && value->integer() >= lowest &&
+                              value->integer() <= highest);
+}
+
+uint32_t numberOr(const Json* value, uint32_t fallback) {
+  return value == nullptr ? fallback : static_cast<uint32_t>(value->integer());
+}
+
 }  // namespace
 
 // #############################################################################
 GraphSession::GraphSession(Engine& engine, Sender send)
-    : engine_(engine), send_(std::move(send)) {
+    : engine_(engine),
+      send_(std::move(send)),
+      keptAtMost_(kKept),
+      firstId_(nextFirstId()) {
   engine_.run([this] { engine_.addListener(this); });
 }
 
@@ -329,6 +361,10 @@ void GraphSession::handle(const Json& message) {
     sendToNode(message);
   } else if (kind->string == "midi") {
     playNode(message);
+  } else if (kind->string == "cancel") {
+    cancel(message);
+  } else if (kind->string == "closeNotes") {
+    closeNotes(message);
   }
 }
 
@@ -358,6 +394,7 @@ bool GraphSession::sendDocument(bool withTypes) {
     }
   }
   message.set("temporary", std::move(temporary));
+  message.set("playsInputs", Json::ofBool(true));
   Json types;
   if (withTypes &&
       jsonFrom(
@@ -456,8 +493,13 @@ void GraphSession::playNode(const Json& message) {
     if (ok) midi[i] = static_cast<uint32_t>(byte.integer());
   }
   const uint32_t status = midi[0] & 0xF0;
+  const Json* port = message.find("port");
+  const Json* at = message.find("at");
+  const Json* id = message.find("event");
   // Program change and channel pressure have one data byte.
-  if (!ok || bytes->array.size() != (status == 0xC0 || status == 0xD0 ? 2 : 3)) {
+  if (!ok || bytes->array.size() != (status == 0xC0 || status == 0xD0 ? 2 : 3) ||
+      !fits(port, 0, UINT32_MAX) || (at != nullptr && !at->isInteger()) ||
+      !fits(id, 0, kEditorIds)) {
     refuse(message, AUD_ERROR_INVALID_ARGUMENT, "not MIDI for a node");
     return;
   }
@@ -466,32 +508,136 @@ void GraphSession::playNode(const Json& message) {
     refuse(message, handle, "unknown node " + node->string);
     return;
   }
+  const uint32_t input = numberOr(port, 0);
   const uint32_t word = aud_ump_midi1_word(0, midi[0], midi[1], midi[2]);
-  const AudEvent event = aud_event_ump(&word, 1, 0, 0);
+  const AudEvent event = aud_event_ump(&word, 1, 0, input);
+  AudTimestamp time{};
+  time.struct_size = sizeof(AudTimestamp);
+  time.domain = AUD_TIME_SAMPLE;
+  if (at != nullptr) time.value = std::max<int64_t>(0, at->integer());
+  const uint32_t cancelId = at == nullptr ? 0 : firstId_ | numberOr(id, 0);
+  // Read before the event is sent: it lands there at the earliest.
+  const int64_t now = position();
   const int32_t result =
-      aud_graph_send_event(engine_.graph(), handle, &event, nullptr, 0);
+      aud_graph_send_event(engine_.graph(), handle, &event,
+                           at == nullptr ? nullptr : &time, cancelId);
   if (result < AUD_OK) {
     refuse(message, result, "node " + node->string + " refused MIDI");
     return;
   }
-  const auto note = std::make_tuple(handle, midi[0] & 0x0F, midi[1]);
-  if (aud_ump_is_note_on(word, 0)) {
-    held_.insert(note);
-  } else if (aud_ump_is_note_off(word, 0)) {
-    held_.erase(note);
+  const bool isOn = aud_ump_is_note_on(word, 0) != 0;
+  if (!isOn && !aud_ump_is_note_off(word, 0)) return;
+  const int64_t block = longestBlock();
+  const auto played =
+      played_.try_emplace(Key{handle, input, midi[0] & 0x0F, midi[1]}).first;
+  if (at == nullptr) {
+    played->second.play(isOn, now, block);
+  } else {
+    played->second.playAt(isOn, time.value, cancelId, now, block);
+  }
+  if (played->second.isOver(now)) played_.erase(played);
+  if (played_.size() > keptAtMost_) forgetPast(now);
+}
+
+// Takes back what waits.
+void GraphSession::cancel(const Json& message) {
+  const Json* node = message.find("node");
+  const Json* id = message.find("event");
+  if ((node != nullptr && !node->isString()) || !fits(id, 0, kEditorIds) ||
+      (node == nullptr && numberOr(id, 0) == 0)) {
+    refuse(message, AUD_ERROR_INVALID_ARGUMENT, "a cancellation names no event");
+    return;
+  }
+  int32_t handle = AUD_GRAPH_NODE;
+  if (node != nullptr) {
+    handle = aud_host_node(engine_.host(), node->string.c_str());
+    if (handle < 0) {
+      refuse(message, handle, "unknown node " + node->string);
+      return;
+    }
+  }
+  AudGraph* graph = engine_.graph();
+  const uint32_t event = numberOr(id, 0);
+  int32_t result = aud_graph_cancel_ids(
+      graph, handle, firstId_ | event,
+      event == 0 ? firstId_ | kEditorIds : firstId_ | event);
+  // The messages of the editor wait under the id it gave them.
+  if (result == AUD_OK && event != 0) {
+    result = aud_graph_cancel(graph, handle, event);
+  }
+  if (result < AUD_OK) {
+    refuse(message, result, "the cancellation was refused");
+    return;
+  }
+  // Read behind the cancellation: what is past by now may have sounded.
+  const int64_t now = position();
+  for (auto& [key, note] : played_) {
+    if (node != nullptr && std::get<0>(key) != handle) continue;
+    note.takeBack(event == 0 ? 0 : firstId_ | event, now, longestBlock());
   }
 }
 
-// Ends what the editor holds, e.g. because it is gone. A node that was removed
-// needs nothing: the graph has ended its notes.
-void GraphSession::endNotes() {
-  for (const auto& [node, channel, key] : held_) {
-    if (engine_.graph() == nullptr) break;
-    const uint32_t word = aud_ump_midi1_word(0, 0x80 | channel, key, 64);
-    const AudEvent event = aud_event_ump(&word, 1, 0, 0);
-    aud_graph_send_event(engine_.graph(), node, &event, nullptr, 0);
+// Ends what sounds at an input.
+void GraphSession::closeNotes(const Json& message) {
+  const Json* node = message.find("node");
+  const Json* port = message.find("port");
+  if (node == nullptr || !node->isString() || !fits(port, 0, UINT32_MAX)) {
+    refuse(message, AUD_ERROR_INVALID_ARGUMENT, "no input of a node");
+    return;
   }
-  held_.clear();
+  const int32_t handle = aud_host_node(engine_.host(), node->string.c_str());
+  if (handle < 0) {
+    refuse(message, handle, "unknown node " + node->string);
+    return;
+  }
+  const uint32_t input = numberOr(port, 0);
+  const int64_t now = position();
+  const int32_t result =
+      aud_graph_close_notes(engine_.graph(), handle, input);
+  if (result < AUD_OK) {
+    refuse(message, result, "node " + node->string + " closed no input");
+    return;
+  }
+  for (auto& [key, note] : played_) {
+    if (std::get<0>(key) == handle && std::get<1>(key) == input) note.close(now);
+  }
+}
+
+// Ends what the editor holds, e.g. because it is gone, and takes back the MIDI it
+// sent ahead. Only its own notes end: others may play the same input. A node that
+// was removed needs nothing: the graph has ended its notes.
+void GraphSession::endNotes() {
+  AudGraph* graph = engine_.graph();
+  if (graph != nullptr) {
+    aud_graph_cancel_ids(graph, AUD_GRAPH_NODE, firstId_, firstId_ | kEditorIds);
+    const int64_t now = position();
+    for (auto& [key, note] : played_) {
+      const auto& [node, port, channel, pitch] = key;
+      const uint32_t word = aud_ump_midi1_word(0, 0x80 | channel, pitch, 64);
+      const AudEvent event = aud_event_ump(&word, 1, 0, port);
+      for (int i = note.endsNeeded(now, longestBlock()); i > 0; --i) {
+        aud_graph_send_event(graph, node, &event, nullptr, 0);
+      }
+    }
+  }
+  played_.clear();
+}
+
+// Forgets the notes that are over.
+void GraphSession::forgetPast(int64_t now) {
+  for (auto it = played_.begin(); it != played_.end();) {
+    it = it->second.isOver(now) ? played_.erase(it) : std::next(it);
+  }
+  keptAtMost_ = std::max(kKept, 2 * played_.size());
+}
+
+// Where the block begins that renders next, or the one that renders now.
+int64_t GraphSession::position() const {
+  return aud_graph_sample_position(engine_.graph());
+}
+
+int64_t GraphSession::longestBlock() const {
+  return aud_graph_max_frames(engine_.graph());
 }
 
 // Remembers the temporary nodes the edits have created.

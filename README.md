@@ -74,7 +74,10 @@ final graph = await AudRemoteGraph.open(AudShellGraph.link(messages, send));
 - `AudShellMidi` plays at such a sample position with `at`, and only at the
   host's MIDI output with `hostOnly`
 - `graph.sendMidi` plays one node alone, which neither the host nor another node
-  hears; what is held ends with the connection of the editor
+  hears: any of its event inputs, at a sample position, under an id with which
+  `graph.cancel` takes it back; `graph.closeNotes` ends what sounds at an input.
+  What is held ends with the connection of the editor, each note at its input, and
+  what was sent ahead does not sound any more
 - A node an editor needs only for itself, e.g. a recorder or a preview, is created
   with `graph.createNode(..., isTemporary: true)`: no project has it, the graph does
   not count as changed for it, and it goes with the connection of the editor, also

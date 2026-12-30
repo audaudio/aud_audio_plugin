@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.5.0 - 2026-12-30
+
+### Changed
+
+- Let an editor play every input of a node ahead of time
+
 ## 1.4.1 - 2026-12-30
 
 ### Changed

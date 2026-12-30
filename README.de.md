@@ -78,7 +78,10 @@ final graph = await AudRemoteGraph.open(AudShellGraph.link(messages, send));
 - `AudShellMidi` spielt mit `at` an einer solchen Sample-Position und mit
   `hostOnly` nur am MIDI-Ausgang des Hosts
 - `graph.sendMidi` spielt einen Knoten allein, ohne dass der Host oder ein anderer
-  Knoten es hört; was gehalten wird, endet mit der Verbindung des Editors
+  Knoten es hört: jeden seiner Event-Eingänge, an einer Sample-Position, unter einer
+  Id, mit der `graph.cancel` es zurücknimmt; `graph.closeNotes` beendet, was an einem
+  Eingang klingt. Was gehalten wird, endet mit der Verbindung des Editors, jede Note
+  an ihrem Eingang, und was vorausgeschickt war, klingt nicht mehr
 - Einen Knoten, den ein Editor nur für sich braucht, etwa einen Rekorder oder eine
   Vorschau, legt er mit `graph.createNode(..., isTemporary: true)` an: Kein Projekt
   enthält ihn, der Graph gilt seinetwegen nicht als geändert, und er geht mit der

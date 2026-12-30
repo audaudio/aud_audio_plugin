@@ -16,16 +16,27 @@
 // - message: `id`, `node`, `message` (an AudOscMessage as JSON), and if wanted
 //   the sample position `at` and the cancel id `event`
 // - midi: `id`, `node` and `bytes`, a MIDI 1.0 channel voice message for this
-//   node alone, in the next block. What is held ends with the session
+//   node alone, and if wanted its event input `port`, 0 without one, the sample
+//   position `at`, the next block without one, and the cancel id `event`, from 1
+//   to 16777215. What is held ends with the session, each note at its input,
+//   and what was sent ahead does not sound any more
+// - cancel: `id`, and `node`, `event` or both: takes back the MIDI the editor sent
+//   ahead, all of it for the node without an `event`, and with one the messages
+//   under it. Nothing another one sent ahead goes with it
+// - closeNotes: `id`, `node` and if wanted `port`: ends what sounds at that input,
+//   whoever plays it
 //
 // To the editor:
 // - document: `revision`, `document`, the ids of the nodes in it that are
 //   `temporary` and, for an open, `types`; sent again whenever somebody else
 //   changed the graph, e.g. a preset of the host. An instance that does not say
-//   which are temporary knows no such nodes
+//   which are temporary knows no such nodes. `playsInputs` is true for one that
+//   reads `port`, `at` and `event` of a message `midi` and the kinds `cancel` and
+//   `closeNotes`; an older one plays the first input at once and passes over the
+//   others
 // - result: `id`, and `revision` or `code` and `message`; with both, the edits
-//   are in but for the values at the places `refused`. A message is only
-//   answered when it is refused
+//   are in but for the values at the places `refused`. Only an edit is answered
+//   when it was taken
 // - adopted: the `revision` the audio thread renders now
 // - message: `node`, `message` and `samplePosition` of a message a node sent
 //
@@ -43,6 +54,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <set>
 #include <string>
 #include <tuple>
@@ -52,6 +64,7 @@
 
 #include "aud_plugin_editor_midi.hpp"
 #include "aud_plugin_engine.hpp"
+#include "aud_plugin_played_note.hpp"
 
 namespace aud_plugin {
 
@@ -122,7 +135,12 @@ class GraphSession : public EngineListener {
   void edit(const aud::Json& message);
   void sendToNode(const aud::Json& message);
   void playNode(const aud::Json& message);
+  void cancel(const aud::Json& message);
+  void closeNotes(const aud::Json& message);
   void endNotes();
+  void forgetPast(int64_t now);
+  int64_t position() const;
+  int64_t longestBlock() const;
   void keepTemporary(const aud::Json& edits);
   void removeTemporary();
   void refuse(const aud::Json& message, int32_t code, const std::string& text);
@@ -136,8 +154,13 @@ class GraphSession : public EngineListener {
   // The last revision a result named, and the last one reported as adopted.
   uint32_t revision_ = 0;
   uint32_t adopted_ = 0;
-  // The notes the editor holds: the node, the channel and the key.
-  std::set<std::tuple<int32_t, uint32_t, uint32_t>> held_;
+  // The notes the editor plays: the node, the input, the channel and the key.
+  using Key = std::tuple<int32_t, uint32_t, uint32_t, uint32_t>;
+  std::map<Key, PlayedNote> played_;
+  // The number of notes that are kept before those that are over go.
+  size_t keptAtMost_;
+  // The first of the cancel ids of this session, see kEditorIds.
+  const uint32_t firstId_;
   // The temporary nodes the editor created, by their handles, which no other
   // node ever gets.
   std::set<int32_t> temporary_;

@@ -21,6 +21,8 @@
 #include <thread>
 #include <vector>
 
+#include "aud_ump.h"
+
 #include "aud_plugin_harness.hpp"
 
 using namespace aud_plugin;
@@ -153,6 +155,73 @@ struct Editor {
   std::mutex mutex;
   std::vector<Json> heard;
   GraphSession session;
+};
+
+// What a node got: when, at which input, and the MIDI word.
+struct Heard {
+  int64_t frame;
+  uint32_t port;
+  uint32_t word;
+
+  bool operator==(const Heard& other) const {
+    return frame == other.frame && port == other.port && word == other.word;
+  }
+};
+
+// aud.test.inputs: a node with eight event inputs that writes down what it
+// gets. The tests render on their own thread, so they may read it between two
+// blocks.
+std::vector<Heard> heardAtInputs;
+
+constexpr uint32_t kInputs = 8;
+
+void* createInputs(const AudNodeDescriptor*, const AudHostApi*) {
+  return new int(0);
+}
+void destroyInputs(void* instance) { delete static_cast<int*>(instance); }
+int32_t prepareInputs(void*, const AudPrepareInfo*) { return AUD_OK; }
+void processInputs(void*, const AudProcessContext* context) {
+  for (uint32_t i = 0; i < context->num_events; ++i) {
+    const AudEvent& event = context->events[i];
+    heardAtInputs.push_back({context->sample_position + event.sample_offset,
+                             event.port, event.words[0]});
+  }
+}
+
+const AudEventPortDescriptor kInput = {sizeof(AudEventPortDescriptor), "in",
+                                       "In", AUD_EVENT_PORT_MIDI, 0};
+const AudEventPortDescriptor kInputPorts[kInputs] = {
+    kInput, kInput, kInput, kInput, kInput, kInput, kInput, kInput};
+
+const AudNodeVTable kInputsVTable = {
+    sizeof(AudNodeVTable), createInputs, destroyInputs, prepareInputs,
+    nullptr,               nullptr,      processInputs, nullptr,
+    nullptr,               nullptr,      nullptr,       nullptr,
+};
+
+const AudNodeDescriptor kInputsNode = {
+    sizeof(AudNodeDescriptor),
+    AUD_ABI_VERSION_MAJOR,
+    AUD_ABI_VERSION_MINOR,
+    1,
+    "aud.test.inputs",
+    "Inputs",
+    "Test",
+    AUD_NODE_CAP_VARIABLE_BLOCK | AUD_NODE_CAP_EVENTS,
+    0,
+    0,
+    0,
+    nullptr,
+    nullptr,
+    kInputs,
+    0,
+    kInputPorts,
+    nullptr,
+    0,
+    0,
+    nullptr,
+    nullptr,
+    &kInputsVTable,
 };
 
 struct Opened {
@@ -1194,6 +1263,326 @@ int main() {
         refused(midi(7, "osc", bad), AUD_ERROR_INVALID_ARGUMENT);
       }
       refused(midi(7, "none", "[144, 60, 100]"), AUD_ERROR_NOT_FOUND);
+    });
+  });
+
+  group("PlayedNote", [] {
+    constexpr int64_t kBlock = 100;
+    test("needs an end while it sounds", [=] {
+      PlayedNote note;
+      expectEqual(note.isOver(0), true);
+      note.play(true, 0, kBlock);
+      expectEqual(PlayedNote(note).endsNeeded(0, kBlock), 1);
+      expectEqual(PlayedNote(note).endsNeeded(900, kBlock), 1);
+      note.play(false, 0, kBlock);
+      expectEqual(note.isOver(0), true);
+      expectEqual(note.endsNeeded(0, kBlock), 0);
+    });
+    test("needs two when it was struck again a moment ago", [=] {
+      PlayedNote note;
+      note.play(true, 0, kBlock);
+      note.play(true, 500, kBlock);
+      expectEqual(PlayedNote(note).endsNeeded(599, kBlock), 2);
+      expectEqual(PlayedNote(note).endsNeeded(600, kBlock), 1);
+      // A note off in the same block may have come before it.
+      note.play(false, 550, kBlock);
+      expectEqual(PlayedNote(note).endsNeeded(550, kBlock), 2);
+      note.play(false, 600, kBlock);
+      expectEqual(note.isOver(600), true);
+    });
+    test("follows what was sent ahead", [=] {
+      PlayedNote note;
+      note.playAt(false, 800, 2, 0, kBlock);
+      note.playAt(true, 500, 1, 0, kBlock);
+      expectEqual(note.isOver(499), false);
+      expectEqual(PlayedNote(note).endsNeeded(100, kBlock), 0);
+      // The block that plays may have it.
+      expectEqual(PlayedNote(note).endsNeeded(450, kBlock), 1);
+      expectEqual(PlayedNote(note).endsNeeded(700, kBlock), 1);
+      expectEqual(PlayedNote(note).endsNeeded(801, kBlock), 0);
+      // Taken back, its end is open again.
+      note.takeBack(2, 600, kBlock);
+      expectEqual(PlayedNote(note).endsNeeded(900, kBlock), 1);
+      note.takeBack(7, 600, kBlock);
+      note.close(700);
+      expectEqual(note.isOver(700), true);
+    });
+    test("counts as sounding when two events share a frame", [=] {
+      PlayedNote note;
+      note.playAt(true, 500, 1, 0, kBlock);
+      note.playAt(false, 500, 1, 0, kBlock);
+      expectEqual(PlayedNote(note).isOver(501), true);
+      note.play(true, 0, kBlock);
+      expectEqual(PlayedNote(note).isOver(501), false);
+      // One that is late plays at once.
+      note.playAt(false, 300, 1, 501, kBlock);
+      expectEqual(note.isOver(501), true);
+    });
+    test("does not trust an end that may come before the note", [=] {
+      PlayedNote note;
+      note.playAt(false, 350, 1, 0, kBlock);
+      note.playAt(false, 900, 1, 0, kBlock);
+      note.play(true, 300, kBlock);
+      expectEqual(PlayedNote(note).isOver(800), false);
+      expectEqual(PlayedNote(note).isOver(901), true);
+    });
+  });
+
+  group("the inputs of a node", [] {
+    // An instance whose graph has the node `in` with eight inputs, and an
+    // editor that plays it.
+    struct Played : Opened {
+      Played() {
+        engine.run([this] {
+          const AudHostApi* host = aud_graph_host_api(engine.graph());
+          host->register_node_type(host->host, &kInputsNode);
+        });
+        editor = std::make_unique<Editor>(engine);
+        editor->send(R"({"kind": "open"})");
+        document = editor->next("document");
+        editor->edit(1, R"({"op": "create",
+                            "node": {"id": "in", "type": "aud.test.inputs"}})");
+        editor->next("adopted", [this] { render(1); });
+        heardAtInputs.clear();
+        heardAtInputs.reserve(4096);
+      }
+
+      int64_t position() {
+        settle();
+        return aud_graph_sample_position(engine.graph());
+      }
+
+      // Waits until the engine has worked off what the editor sent.
+      void settle() {
+        engine.run([] {});
+      }
+
+      // A message with an id of 7; `more` are further fields.
+      void send(const std::string& kind, const std::string& more) {
+        editor->send(R"({"kind": ")" + kind + R"(", "id": 7)" + more + "}");
+      }
+      void play(int status, int key, const std::string& more = "") {
+        send("midi", R"(, "node": "in", "bytes": [)" + std::to_string(status) +
+                         ", " + std::to_string(key) + ", 100]" + more);
+      }
+      static std::string at(int64_t frame) {
+        return R"(, "at": )" + std::to_string(frame);
+      }
+      static std::string port(int input) {
+        return R"(, "port": )" + std::to_string(input);
+      }
+
+      // What arrives while blocks render.
+      std::vector<Heard> hear(int blocks = 1) {
+        settle();
+        heardAtInputs.clear();
+        render(blocks);
+        return heardAtInputs;
+      }
+
+      void expectRefused(int32_t code) {
+        const Json result = editor->next("result");
+        expectEqual(numberOf(result, "id"), 7.0);
+        expectEqual(numberOf(result, "code"), double(code));
+      }
+
+      std::unique_ptr<Editor> editor;
+      Json document;
+    };
+    const auto on = [](uint32_t key) {
+      return aud_ump_midi1_word(0, 0x90, key, 100);
+    };
+    const auto off = [](uint32_t key, uint32_t velocity = 100) {
+      return aud_ump_midi1_word(0, 0x80, key, velocity);
+    };
+    using All = std::vector<Heard>;
+
+    test("play at the time an editor names", [=] {
+      Played played;
+      const Json* plays = played.document.find("playsInputs");
+      expectEqual(plays != nullptr && plays->boolean, true);
+      const int64_t start = played.position();
+      played.play(0x90, 60, played.port(3) + played.at(start + 700));
+      played.play(0x90, 62, played.port(7) + played.at(start + 30));
+      played.play(0x90, 64);
+      // One that is late plays at once.
+      played.play(0x90, 65, played.port(1) + played.at(start - 99));
+      expectEqual(played.hear(3) == All({{start, 0, on(64)},
+                                         {start, 1, on(65)},
+                                         {start + 30, 7, on(62)},
+                                         {start + 700, 3, on(60)}}),
+                  true);
+    });
+    test("take back what waits", [=] {
+      Played played;
+      const int64_t start = played.position();
+      const std::string soon = played.at(start + 100);
+      const std::string late = played.at(start + 900);
+      played.play(0x90, 60, soon + R"(, "event": 5)");
+      played.play(0x90, 61, late + R"(, "event": 5)");
+      played.play(0x90, 62, late + R"(, "event": 6)");
+      played.play(0x90, 63, late);
+      played.send("cancel", R"(, "event": 5)");
+      expectEqual(played.hear(2).empty(), true);
+      played.send("cancel", R"(, "node": "in", "event": 6)");
+      expectEqual(played.hear(2) == All({{start + 900, 0, on(63)}}), true);
+      played.play(0x90, 64, played.at(start + 4 * 256 + 300));
+      played.send("cancel", R"(, "node": "in")");
+      expectEqual(played.hear(4).empty(), true);
+    });
+    test("end what the editor held and sent ahead when it goes", [=] {
+      Played played;
+      const int64_t start = played.position();
+      // Two inputs hold the same key; one has its note off ahead.
+      played.play(0x90, 60, played.port(1));
+      played.play(0x90, 60, played.port(2) + played.at(start + 10));
+      played.play(0x80, 60, played.port(2) + played.at(start + 5000));
+      // A note that has ended, in time or at once.
+      played.play(0x90, 61, played.port(1) + played.at(start + 20));
+      played.play(0x80, 61, played.port(1) + played.at(start + 40));
+      played.play(0x90, 62, played.port(1));
+      played.play(0x80, 62, played.port(1));
+      // One that would sound and end later.
+      played.play(0x90, 63, played.port(3) + played.at(start + 4000));
+      played.play(0x80, 63, played.port(3) + played.at(start + 4100));
+      expectEqual(played.hear(1).size(), size_t{6});
+      played.editor.reset();
+      const All ended = played.hear(1);
+      const int64_t end = start + 256;
+      // The note that never sounded needs none.
+      expectEqual(ended == All({{end, 1, off(60, 64)},
+                                {end, 2, off(60, 64)}}),
+                  true);
+      expectEqual(played.hear(30).empty(), true);
+    });
+    test("end a note that began in the block the editor goes in", [=] {
+      Played played;
+      played.play(0x90, 62, played.port(1));
+      played.hear(1);
+      const int64_t start = played.position();
+      played.play(0x90, 60, played.port(1) + played.at(start + 100));
+      played.play(0x90, 61, played.port(1));
+      // A key that sounds already is struck again.
+      played.play(0x90, 62, played.port(1));
+      played.editor.reset();
+      // The first note off ends the note as it was, the second one the note as
+      // it began again. That of 60 is one too many: the block may have been at
+      // work already.
+      expectEqual(played.hear(3) == All({{start, 1, off(62, 64)},
+                                         {start, 1, on(61)},
+                                         {start, 1, on(62)},
+                                         {start, 1, off(60, 64)},
+                                         {start, 1, off(61, 64)},
+                                         {start, 1, off(62, 64)}}),
+                  true);
+    });
+    test("end a note again that was taken back or began anew", [=] {
+      Played played;
+      const int64_t start = played.position();
+      played.play(0x90, 60);
+      played.play(0x80, 60, played.at(start + 900) + R"(, "event": 9)");
+      played.send("cancel", R"(, "event": 9)");
+      played.play(0x90, 61);
+      played.play(0x80, 61, played.at(start + 20));
+      played.play(0x90, 61, played.at(start + 20));
+      // A note off before the last note on ends the one before.
+      played.play(0x90, 62);
+      played.play(0x90, 62, played.at(start + 200));
+      played.play(0x80, 62, played.at(start + 100));
+      played.hear(1);
+      played.editor.reset();
+      const int64_t end = start + 256;
+      expectEqual(played.hear(8) == All({{end, 0, off(60, 64)},
+                                         {end, 0, off(61, 64)},
+                                         {end, 0, off(62, 64)}}),
+                  true);
+    });
+    test("leave to others what is theirs", [=] {
+      Played played;
+      Editor other(played.engine);
+      const auto playOther = [&](const std::string& more) {
+        other.send(R"({"kind": "midi", "id": 1, "node": "in")" + more + "}");
+      };
+      const int64_t start = played.position();
+      // The other editor holds a note and has sent its end ahead, under an id
+      // this one uses as well.
+      playOther(R"(, "bytes": [144, 60, 100])");
+      playOther(R"(, "bytes": [128, 60, 100], "event": 5, "at": )" +
+                std::to_string(start + 1500));
+      played.play(0x90, 61, played.at(start + 1000) + R"(, "event": 5)");
+      // The same key, but only ahead.
+      played.play(0x90, 60, played.at(start + 5000));
+      played.play(0xB0, 64, played.at(start + 1200));
+      expectEqual(played.hear(1).size(), size_t{1});
+      played.send("cancel", R"(, "event": 99)");
+      played.editor.reset();
+      expectEqual(played.hear(30) == All({{start + 1500, 0, off(60)}}), true);
+    });
+    test("close one by one", [=] {
+      Played played;
+      const int64_t start = played.position();
+      played.play(0x90, 60, played.port(1));
+      played.play(0x90, 60, played.port(3));
+      played.play(0x90, 62, played.port(3) + played.at(start + 600));
+      played.hear(1);
+      played.send("closeNotes", R"(, "node": "in", "port": 3)");
+      expectEqual(played.hear(2) == All({{start + 256, 3, off(60, 64)},
+                                         {start + 600, 3, on(62)}}),
+                  true);
+      // The first input goes on until the editor does.
+      played.send("closeNotes", R"(, "node": "in", "port": 3)");
+      played.hear(1);
+      played.editor.reset();
+      expectEqual(played.hear(2) == All({{start + 4 * 256, 1, off(60, 64)}}),
+                  true);
+    });
+    test("end a note that begins with the block of its closing", [=] {
+      Played played;
+      const int64_t start = played.position();
+      played.play(0x90, 60, played.at(start + 256));
+      played.hear(1);
+      played.send("closeNotes", R"(, "node": "in")");
+      expectEqual(played.hear(1) == All({{start + 256, 0, on(60)}}), true);
+      played.editor.reset();
+      expectEqual(played.hear(2) == All({{start + 512, 0, off(60, 64)}}), true);
+    });
+    test("forget what is past", [=] {
+      Played played;
+      const int64_t start = played.position();
+      for (int i = 0; i < 600; ++i) {
+        const std::string id = R"(, "event": )" + std::to_string(i + 1);
+        played.play(0x90, i % 100, played.at(start + i) + id);
+        played.play(0x80, i % 100, played.at(start + i + 1) + id);
+      }
+      expectEqual(played.hear(4).size(), size_t{1200});
+      played.editor.reset();
+      expectEqual(played.hear(4).empty(), true);
+    });
+    test("are refused when a node has none like it", [=] {
+      Played played;
+      for (const char* bad :
+           {R"(, "port": 8)", R"(, "port": -1)", R"(, "port": "1")",
+            R"(, "at": 0.5)", R"(, "event": -1)", R"(, "event": 16777216)"}) {
+        played.play(0x90, 60, bad);
+        played.expectRefused(AUD_ERROR_INVALID_ARGUMENT);
+      }
+      played.play(0x90, 60, played.at(int64_t{1} << 40));
+      played.expectRefused(AUD_ERROR_LOOKAHEAD);
+      for (const char* bad : {"", R"(, "event": 0)", R"(, "node": 5)",
+                              R"(, "node": "in", "event": "5")"}) {
+        played.send("cancel", bad);
+        played.expectRefused(AUD_ERROR_INVALID_ARGUMENT);
+      }
+      played.send("cancel", R"(, "node": "none")");
+      played.expectRefused(AUD_ERROR_NOT_FOUND);
+      for (const char* bad : {"", R"(, "node": "in", "port": 8)",
+                              R"(, "node": "in", "port": 0.5)"}) {
+        played.send("closeNotes", bad);
+        played.expectRefused(AUD_ERROR_INVALID_ARGUMENT);
+      }
+      played.send("closeNotes", R"(, "node": "none")");
+      played.expectRefused(AUD_ERROR_NOT_FOUND);
+      expectEqual(played.hear(2).empty(), true);
     });
   });
 
