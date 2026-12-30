@@ -6,6 +6,10 @@
 
 - Add a ThreadSanitizer run of the native tests
 
+### Changed
+
+- Describe the MIDI ports and the race tests in German
+
 ## 1.4.0 - 2026-12-30
 
 ### Changed
