@@ -27,7 +27,7 @@ dev_dependencies:
     git:
       url: git@github.com:audaudio/aud_audio_file.git
       tag_pattern: "{{version}}"
-    version: ^1.2.2
+    version: ^1.2.3
   aud_audio_script:
     git:
       url: git@github.com:audaudio/aud_audio_script.git
