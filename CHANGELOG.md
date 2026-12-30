@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.4.0 - 2026-12-30
 
 ### Changed
 
@@ -8,8 +8,6 @@
 - Send editor MIDI to one output and count what is lost
 - Hand the second MIDI input to the editor
 - Describe MIDI ports and the second input
-
-README and a blog post
 
 ### Removed
 
@@ -68,7 +66,6 @@ README and a blog post
 - Add the blog post of this change, in English and German
 
 - Bring the README to the README template, in English and German
-
 
 ## 0.1.0 - 2026-10-26
 
