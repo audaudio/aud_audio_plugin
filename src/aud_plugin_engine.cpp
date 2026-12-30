@@ -399,6 +399,21 @@ void Engine::pushParam(uint32_t id, float plain) {
 }
 
 // .............................................................................
+void Engine::pushRemote(const RemoteEvent& event) AUD_PLUGIN_NONBLOCKING {
+  remote_.push(event);
+  wake_.post();
+}
+
+// Hands what arrived at the second input to the listeners; without one it is
+// gone, as nobody would answer it.
+void Engine::takeRemote() {
+  remoteEvents_.clear();
+  remote_.take(&remoteEvents_);
+  if (remoteEvents_.empty()) return;
+  for (EngineListener* listener : listeners_) listener->remoteMidi(remoteEvents_);
+}
+
+// .............................................................................
 void Engine::waitForParams() {
   const uint64_t target = pushed_.load(std::memory_order_acquire);
   const int64_t deadline = aud_clock_now_ns() + kOfflineWaitNs;
@@ -858,6 +873,7 @@ void Engine::loop() {
       done_.notify_all();
     }
     drainParams();
+    takeRemote();
     applyRequestedPreset();
     const int64_t now = aud_clock_now_ns();
     const bool period = now - lastNotificationsNs_ >= kNotificationPeriodNs;

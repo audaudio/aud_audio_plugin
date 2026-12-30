@@ -34,7 +34,9 @@
 //
 // The session also sends an editor of version 4 the message `transport`
 // (AudShellTransport) while a view of it is open, and one of version 5 the
-// message `midiStatus` (AudShellMidiStatus) when a count of its MIDI changed.
+// message `midiStatus` (AudShellMidiStatus) when a count of its MIDI changed,
+// and `remoteMidi` (AudShellRemoteMidi) with what arrived at the second MIDI
+// input.
 
 #ifndef AUD_PLUGIN_GRAPH_HPP
 #define AUD_PLUGIN_GRAPH_HPP
@@ -98,8 +100,10 @@ class GraphSession : public EngineListener {
 
   // ...........................................................................
   // [non-realtime] The MIDI of the editor, whose counts the session sends as
-  // `midiStatus`, ten times a second at most, when one changed; null for an
-  // editor whose hello names a version below 5. `midi` outlives the session.
+  // `midiStatus`, ten times a second at most, when one changed, with those of
+  // the second input, which it sends as `remoteMidi`; null for an editor whose
+  // hello names a version below 5, which hears neither. `midi` outlives the
+  // session.
   void watchMidi(const EditorMidi* midi);
 
   // ...........................................................................
@@ -110,6 +114,7 @@ class GraphSession : public EngineListener {
   void graphChanged() override;
   void transportSeen(const TransportState& state) override;
   void periodPassed(int64_t nowNs) override;
+  void remoteMidi(const std::vector<RemoteEvent>& events) override;
 
  private:
   void handle(const aud::Json& message);
@@ -141,8 +146,10 @@ class GraphSession : public EngineListener {
   struct MidiCounts {
     uint64_t refused = 0;
     uint64_t late = 0;
+    uint64_t remoteLost = 0;
     bool operator==(const MidiCounts& other) const {
-      return refused == other.refused && late == other.late;
+      return refused == other.refused && late == other.late &&
+             remoteLost == other.remoteLost;
     }
   };
   const EditorMidi* midi_ = nullptr;

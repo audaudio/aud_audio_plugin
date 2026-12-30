@@ -70,6 +70,7 @@ const tests = [
     graph: true,
   },
   { file: 'aud_plugin_ports_test.cpp', sources: [source('aud_plugin_ports.cpp')] },
+  { file: 'aud_plugin_remote_test.cpp', sources: [source('aud_plugin_remote.cpp')] },
   { file: 'aud_plugin_transport_test.cpp', sources: [source('aud_plugin_transport.cpp')] },
   { file: 'aud_plugin_sync_test.cpp', sources: [source('aud_plugin_sync.cpp')] },
   {
@@ -77,6 +78,7 @@ const tests = [
     sources: [
       ...bundleSources,
       source('aud_plugin_engine.cpp'),
+      source('aud_plugin_remote.cpp'),
       source('aud_plugin_midi.cpp'),
       source('aud_plugin_settings.cpp'),
       source('aud_plugin_sync.cpp'),
@@ -90,6 +92,7 @@ const tests = [
     sources: [
       ...bundleSources,
       source('aud_plugin_engine.cpp'),
+      source('aud_plugin_remote.cpp'),
       source('aud_plugin_graph.cpp'),
       source('aud_plugin_editor_midi.cpp'),
       source('aud_plugin_midi.cpp'),
@@ -105,6 +108,7 @@ const tests = [
     sources: [
       ...bundleSources,
       source('aud_plugin_engine.cpp'),
+      source('aud_plugin_remote.cpp'),
       source('aud_plugin_graph.cpp'),
       source('aud_plugin_settings.cpp'),
       source('aud_plugin_sync.cpp'),

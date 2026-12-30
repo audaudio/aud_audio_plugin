@@ -1088,6 +1088,37 @@ int main() {
       expectEqual(status().find("type") == nullptr, true);
       expectEqual(deaf.count(), size_t(0));
     });
+    test("hands what the second input got to an editor of version 5", [] {
+      Opened opened;
+      Editor editor(opened.engine);
+      Editor deaf(opened.engine);
+      EditorMidi midi;
+      editor.session.watchMidi(&midi);
+      opened.engine.run([] {});
+      RemoteEvent bend;
+      bend.bytes[0] = 0xE1;
+      bend.bytes[1] = 0;
+      bend.bytes[2] = 64;
+      bend.size = 3;
+      bend.at = 4800;
+      opened.engine.pushRemote(bend);
+      Json found = Json::ofObject();
+      for (int i = 0; i < 400 && found.find("type") == nullptr; ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        std::lock_guard<std::mutex> lock(editor.mutex);
+        for (const Json& heard : editor.heard) {
+          if (textOf(heard, "type") == "remoteMidi") found = heard;
+        }
+      }
+      const Json* events = found.find("events");
+      expectEqual(events != nullptr && events->isArray() && events->array.size() == 1, true);
+      if (events == nullptr || events->array.empty()) return;
+      expectEqual(numberOf(events->array[0], "at"), 4800.0);
+      const Json* bytes = events->array[0].find("bytes");
+      expectEqual(bytes->array.size(), size_t(3));
+      expectEqual(bytes->array[0].number, 225.0);
+      expectEqual(deaf.count(), size_t(0));
+    });
   });
 
   group("messages", [] {
