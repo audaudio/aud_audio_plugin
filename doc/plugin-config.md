@@ -52,7 +52,9 @@ format, e.g. its identity, to `plugin.json` and reads them itself.
   "midiPorts": 64,
   // The name of a second MIDI input, whose notes and controllers reach the
   // editor (AudShellRemoteMidi) and never the graph; none by default.
-  "remoteInput": "Audanika Remote",
+  // A host processes a plugin with it or with further outputs also while nothing
+  // sounds.
+  "remoteInput": "Example Remote",
   // The memory in MB an edit of the graph leaves free on iOS; 64 by default.
   "memoryReserveMB": 64,
   // The voice budget of aud_dsp_sampler for the process; 0 lifts it.
@@ -76,6 +78,11 @@ format, e.g. its identity, to `plugin.json` and reads them itself.
   // The editor the shell starts, as the shell finds it; null for the
   // host's generic view.
   "editor": "Example Editor.app",
+  // How long the editor of an instance lives: "view", the default, ends it with
+  // the view; "instance" keeps it from the first view on, or from the moment an
+  // instance with a graph an editor made becomes active, until the instance ends.
+  // A host then processes the instance also while nothing sounds.
+  "editorLifetime": "view",
   // The app group of the app the plugin ships in, which a sandboxed editor
   // shares with the plugin, and whose container is `shared:`.
   "appGroup": "TEAMID.com.example.synth",

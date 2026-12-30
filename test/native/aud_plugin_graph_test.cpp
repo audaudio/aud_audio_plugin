@@ -10,6 +10,7 @@
 
 #include "aud_plugin_graph.hpp"
 
+#include <algorithm>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
@@ -1171,6 +1172,7 @@ int main() {
       bend.size = 3;
       bend.at = 4800;
       opened.engine.pushRemote(bend);
+      opened.engine.publishRemote();
       Json found = Json::ofObject();
       for (int i = 0; i < 400 && found.find("type") == nullptr; ++i) {
         std::this_thread::sleep_for(std::chrono::milliseconds(5));
@@ -1187,6 +1189,37 @@ int main() {
       expectEqual(bytes->array.size(), size_t(3));
       expectEqual(bytes->array[0].number, 225.0);
       expectEqual(deaf.count(), size_t(0));
+    });
+    test("hands the second input on at once", [] {
+      Opened opened;
+      Editor editor(opened.engine);
+      EditorMidi midi;
+      editor.session.watchMidi(&midi);
+      opened.engine.run([] {});
+      RemoteEvent note;
+      note.bytes[0] = 0x90;
+      note.bytes[1] = 60;
+      note.bytes[2] = 100;
+      note.size = 3;
+      std::vector<double> waits;
+      for (size_t i = 1; i <= 21; ++i) {
+        const auto start = std::chrono::steady_clock::now();
+        const auto passed = [&] {
+          return std::chrono::duration<double, std::milli>(
+                     std::chrono::steady_clock::now() - start)
+              .count();
+        };
+        opened.engine.pushRemote(note);
+        opened.engine.publishRemote();
+        while (editor.count() < i && passed() < 2000) {
+          std::this_thread::sleep_for(std::chrono::microseconds(100));
+        }
+        waits.push_back(passed());
+        std::this_thread::sleep_for(std::chrono::milliseconds(3));
+      }
+      std::sort(waits.begin(), waits.end());
+      // In the round of the notifications it were 16 ms.
+      expectEqual(waits[10] < 8, true);
     });
   });
 

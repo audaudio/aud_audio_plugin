@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.6.0 - 2026-12-30
+
+### Changed
+
+- Let an editor stay without a view
+- Reach an editor that stays and lose no end of a note
+- Play what is late before what plays at once
+
 ## 1.5.0 - 2026-12-30
 
 ### Changed

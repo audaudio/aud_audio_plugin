@@ -26,6 +26,7 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <type_traits>
 #include <vector>
 
 #include "aud_spsc_queue.hpp"
@@ -110,37 +111,24 @@ class EditorMidi {
   // ...........................................................................
   // [realtime] Hands the messages of the block of `frames` frames at
   // `position` to `emit(message, offset)`, ordered by their offsets, and
-  // those of one time in the order they were played.
+  // those of one time in the order they were played. What plays at once comes
+  // behind what is late already: the end of a note must not overtake its begin.
+  // An `emit` that returns false could not take the message, as the list of the
+  // host is full: it comes again with the next block, and all behind it.
   template <class Emit>
   void take(int64_t position, uint32_t frames, Emit emit) AUD_PLUGIN_NONBLOCKING {
     const uint32_t released = released_.load(std::memory_order_acquire);
-    Entry entry;
-    while (queue_->pop(entry)) {
-      // The first message of a new editor: the old one is gone.
-      if (entry.editor != editor_) end(entry.editor, emit);
-      if (!entry.timed) {
-        send(entry.message, 0, emit);
-      } else if (entry.editor < released) {
-        // It would only wait to be dropped below.
-        forget();
-      } else {
-        wait(entry);
-      }
+    while (hasNext_ || queue_->pop(next_)) {
+      // The time of one without a time is the block it came with.
+      if (!hasNext_ && !next_.timed) next_.at = position;
+      hasNext_ = true;
+      if (!takeNext(position, released, emit)) return;
+      hasNext_ = false;
     }
     // An editor may have gone since `released` was read; its successor's
     // messages have ended it above.
-    if (editor_ < released) end(released, emit);
-    uint32_t late = 0;
-    while (numWaiting_ > 0 &&
-           waiting_[0].at < position + static_cast<int64_t>(frames)) {
-      const Entry due = waiting_[0];
-      popFirst();
-      forget();
-      const int64_t offset = due.at - position;
-      if (offset < 0) ++late;
-      send(due.message, offset > 0 ? static_cast<uint32_t>(offset) : 0, emit);
-    }
-    if (late > 0) late_.fetch_add(late, std::memory_order_relaxed);
+    if (editor_ < released && !end(released, emit)) return;
+    takeDue(position, position + static_cast<int64_t>(frames), emit);
   }
 
  private:
@@ -178,16 +166,67 @@ class EditorMidi {
     return a.at < b.at || (a.at == b.at && a.arrival < b.arrival);
   }
 
+  // Hands a message over; false when it was not taken. An `emit` without a
+  // result takes everything.
   template <class Emit>
-  void send(const EditorMidiMessage& message, uint32_t offset, Emit& emit) {
+  static bool isTaken(const EditorMidiMessage& message, uint32_t offset, Emit& emit) {
+    if constexpr (std::is_void_v<decltype(emit(message, offset))>) {
+      emit(message, offset);
+      return true;
+    } else {
+      return emit(message, offset);
+    }
+  }
+
+  template <class Emit>
+  bool send(const EditorMidiMessage& message, uint32_t offset, Emit& emit) {
+    if (!isTaken(message, offset, emit)) return false;
     follow(message);
-    emit(message, offset);
+    return true;
+  }
+
+  // Sends the message out of the queue behind what was due before it, or puts it
+  // to those that wait. False when it was not taken.
+  template <class Emit>
+  bool takeNext(int64_t position, uint32_t released, Emit& emit) {
+    // The first message of a new editor: the old one is gone.
+    if (next_.editor != editor_ && !end(next_.editor, emit)) return false;
+    // What waits of an editor that has gone is dropped.
+    const bool isGone = next_.editor < released;
+    if (!next_.timed) {
+      if (!isGone && !takeDue(position, next_.at, emit)) return false;
+      return send(next_.message, 0, emit);
+    }
+    if (isGone) {
+      forget();
+    } else {
+      wait(next_);
+    }
+    return true;
+  }
+
+  // Sends what is due before the sample position `until` with the block at
+  // `position`. False when some of it was not taken.
+  template <class Emit>
+  bool takeDue(int64_t position, int64_t until, Emit& emit) {
+    while (numWaiting_ > 0 && waiting_[0].at < until) {
+      const int64_t offset = waiting_[0].at - position;
+      if (!send(waiting_[0].message,
+                offset > 0 ? static_cast<uint32_t>(offset) : 0, emit)) {
+        return false;
+      }
+      if (offset < 0) late_.fetch_add(1, std::memory_order_relaxed);
+      popFirst();
+      forget();
+    }
+    return true;
   }
 
   // Ends the editor before `next`: what it left waiting, then its notes, word
-  // by word of the set, then its pedals.
+  // by word of the set, then its pedals. False when some of them were not taken;
+  // the next call goes on with them.
   template <class Emit>
-  void end(uint32_t next, Emit& emit) {
+  bool end(uint32_t next, Emit& emit) {
     for (uint32_t i = 0; i < numWaiting_; ++i) forget();
     numWaiting_ = 0;
     for (size_t way = 0; way < ways_; ++way) {
@@ -195,23 +234,28 @@ class EditorMidi {
         uint64_t& bits = held_[way * kWordsPerWay + word];
         for (size_t bit = 0; bits != 0 && bit < 64; ++bit) {
           if ((bits >> bit & 1) == 0) continue;
-          bits &= ~(uint64_t{1} << bit);
           const size_t key = word * 64 + bit;
-          emit(onWay(way, static_cast<uint8_t>(0x80 | (key / 128)),
-                     static_cast<uint8_t>(key % 128)),
-               0u);
+          if (!isTaken(onWay(way, static_cast<uint8_t>(0x80 | (key / 128)),
+                             static_cast<uint8_t>(key % 128)),
+                       0u, emit)) {
+            return false;
+          }
+          bits &= ~(uint64_t{1} << bit);
         }
       }
     }
     for (size_t way = 0; way < ways_; ++way) {
       for (uint8_t channel = 0; sustained_[way] != 0 && channel < 16; ++channel) {
         if ((sustained_[way] >> channel & 1) == 0) continue;
+        if (!isTaken(onWay(way, static_cast<uint8_t>(0xB0 | channel), kSustain), 0u,
+                     emit)) {
+          return false;
+        }
         sustained_[way] = static_cast<uint16_t>(sustained_[way] & ~(1u << channel));
-        EditorMidiMessage up = onWay(way, static_cast<uint8_t>(0xB0 | channel), kSustain);
-        emit(up, 0u);
       }
     }
     editor_ = next;
+    return true;
   }
 
   void follow(const EditorMidiMessage& message) AUD_PLUGIN_NONBLOCKING;
@@ -235,6 +279,9 @@ class EditorMidi {
   std::unique_ptr<Entry[]> waiting_;
   uint32_t numWaiting_ = 0;
   uint64_t arrivals_ = 0;
+  // The message out of the queue that is next, while the host did not take it.
+  Entry next_;
+  bool hasNext_ = false;
   uint32_t editor_ = 0;
   std::unique_ptr<uint64_t[]> held_;
   std::unique_ptr<uint16_t[]> sustained_;

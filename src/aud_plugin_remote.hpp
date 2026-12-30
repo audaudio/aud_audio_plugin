@@ -6,8 +6,9 @@
 
 // The messages of the second MIDI input of an instance on their way from the
 // realtime thread to the editor, which answers them; they never reach the
-// graph. A ring of fixed size between the realtime thread and one reader; what
-// finds no room is counted.
+// graph. A ring of fixed size between the realtime thread and one reader, which
+// gets the messages of whole blocks by their time; what finds no room is
+// counted.
 
 #ifndef AUD_PLUGIN_REMOTE_HPP
 #define AUD_PLUGIN_REMOTE_HPP
@@ -48,7 +49,14 @@ class RemoteMidi {
   bool push(const RemoteEvent& event) AUD_PLUGIN_NONBLOCKING;
 
   // ...........................................................................
-  // [the reader] Appends what waits in the ring to `events`, oldest first.
+  // [realtime] The messages of a block are complete: take() gives them from now
+  // on, never a part of them. False when there were none.
+  bool publish() AUD_PLUGIN_NONBLOCKING;
+
+  // ...........................................................................
+  // [the reader] Appends what was published since the last call to `events`, by
+  // its time; what arrived at one time stays in its order. A host hands over the
+  // controllers of a block apart from its notes.
   void take(std::vector<RemoteEvent>* events);
 
   // ...........................................................................
@@ -57,6 +65,11 @@ class RemoteMidi {
 
  private:
   AudSpscQueue<RemoteEvent> ring_;
+  // The messages in the ring since the start: those pushed (realtime thread),
+  // those of whole blocks, and those taken (the reader).
+  uint64_t pushed_ = 0;
+  std::atomic<uint64_t> published_{0};
+  uint64_t taken_ = 0;
   std::atomic<uint64_t> lost_{0};
 };
 
