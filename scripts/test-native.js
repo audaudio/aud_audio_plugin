@@ -12,6 +12,7 @@
 //
 //   node scripts/test-native.js           every test
 //   node scripts/test-native.js engine    the tests whose file name holds it
+//   node scripts/test-native.js --tsan    with the ThreadSanitizer (macOS)
 
 'use strict';
 
@@ -39,6 +40,11 @@ const {
 } = require('./plugin-build.js');
 
 if (windows) useVisualStudioLlvm();
+
+const args = process.argv.slice(2);
+const tsan = args.includes('--tsan');
+if (tsan && windows) throw new Error('--tsan runs on macOS only');
+const sanitizer = tsan ? ['-fsanitize=thread'] : [];
 
 const testDir = path.join(pluginRoot, 'test', 'native');
 const buildDir = path.join(pluginRoot, '.dart_tool', 'plugin-build', 'test');
@@ -132,7 +138,7 @@ async function buildTest(test) {
   const packageSrc = packageSrcOf(path.join(pluginRoot, '.dart_tool', 'package_config.json'));
   const dirs = { graph: packageSrc('aud_audio_graph'), core: packageSrc('aud_audio_core') };
   const packageRecipes = recipesOf(test.packages ?? [], packageSrc);
-  const flags = coreFlags(options, dirs, target);
+  const flags = [...coreFlags(options, dirs, target), ...sanitizer];
   const headers = headersHash([
     dirs.graph,
     dirs.core,
@@ -183,6 +189,7 @@ async function buildTest(test) {
   if (!fs.existsSync(binary)) {
     run(compiler, [
       ...target,
+      ...sanitizer,
       '-o',
       binary,
       ...objects,
@@ -194,7 +201,7 @@ async function buildTest(test) {
 }
 
 async function main() {
-  const filter = process.argv[2] ?? '';
+  const filter = args.find((arg) => !arg.startsWith('--')) ?? '';
   const selected = tests.filter((test) => test.file.includes(filter));
   if (selected.length === 0) {
     throw new Error(`No native test matches ${filter}`);

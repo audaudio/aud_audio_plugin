@@ -164,7 +164,8 @@ dart test
 ```
 
 `test-native.js` builds and runs the native unit tests of `test/native` on
-macOS and Windows, one of which links the node packages of all recipes;
+macOS and Windows, one of which links the node packages of all recipes, on a
+Mac also with the ThreadSanitizer (`--tsan`);
 `node --test` runs those of `scripts/plugin-build.js`, `dart test` those of
 the shell protocol and the native ones. A package with a new recipe also
 becomes a dev dependency, so that the native test finds it.

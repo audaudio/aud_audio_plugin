@@ -84,6 +84,12 @@ final graph = await AudRemoteGraph.open(AudShellGraph.link(messages, send));
   enthält ihn, der Graph gilt seinetwegen nicht als geändert, und er geht mit der
   Verbindung des Editors, auch wenn das Fenster schließt, ohne dass der es erfährt
 - `AudShellSettings` fasst 4 MB; Plugins vor Version 4 behalten 256 KB
+- Ab Version 5 kann eine Instanz weitere MIDI-Ausgänge haben (`midiPorts` in
+  `plugin.json`), die `AudShellPortNames` benennt und an denen
+  `AudShellMidi.port` spielt, und einen zweiten MIDI-Eingang (`remoteInput`),
+  dessen Nachrichten den Editor als `AudShellRemoteMidi` erreichen und nie den
+  Graphen; `AudShellMidiStatus` nennt, was abgelehnt wurde, zu spät kam oder
+  verloren ging
 - `AudSharedFolder.path` gibt einer App den Ordner, den ihre Plugins unter
   `shared:<path>` finden
 
@@ -164,7 +170,8 @@ dart test
 ```
 
 `test-native.js` baut und startet die nativen Unit-Tests von `test/native`
-auf macOS und Windows, einer davon linkt die Node-Pakete aller Rezepte;
+auf macOS und Windows, einer davon linkt die Node-Pakete aller Rezepte, auf
+einem Mac auch mit dem ThreadSanitizer (`--tsan`);
 `node --test` startet die von `scripts/plugin-build.js`, `dart test` die des
 Shell-Protokolls und die nativen. Ein Paket mit einem neuen Rezept wird auch
 Dev-Abhängigkeit, damit der native Test es findet.
