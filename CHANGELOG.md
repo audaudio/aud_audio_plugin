@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Removed
+
+- Pass the tests and their coverage on Windows
+
+The editor test removes the take folder after the instance
+The shared folder without an app group is tested on every platform
+The container of an app group is left out of coverage off a Mac
+
 ## 1.3.0 - 2026-12-27
 
 ### Removed
@@ -53,6 +63,7 @@
 - Add the blog post of this change, in English and German
 
 - Bring the README to the README template, in English and German
+
 
 ## 0.1.0 - 2026-10-26
 
