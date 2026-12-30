@@ -2,13 +2,17 @@
 
 ## Unreleased
 
+### Changed
+
+- Give an instance MIDI ports in its configuration
+
+Read midiPorts and remoteInput from plugin.json
+Keep the names of the outputs (Ports) in the state
+Add shell protocol version 5 with port names, port, remote MIDI and status
+
 ### Removed
 
 - Pass the tests and their coverage on Windows
-
-The editor test removes the take folder after the instance
-The shared folder without an app group is tested on every platform
-The container of an app group is left out of coverage off a Mac
 
 ## 1.3.0 - 2026-12-27
 

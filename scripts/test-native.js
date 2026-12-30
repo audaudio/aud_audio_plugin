@@ -69,6 +69,7 @@ const tests = [
     sources: [source('aud_plugin_settings.cpp')],
     graph: true,
   },
+  { file: 'aud_plugin_ports_test.cpp', sources: [source('aud_plugin_ports.cpp')] },
   { file: 'aud_plugin_transport_test.cpp', sources: [source('aud_plugin_transport.cpp')] },
   { file: 'aud_plugin_sync_test.cpp', sources: [source('aud_plugin_sync.cpp')] },
   {
