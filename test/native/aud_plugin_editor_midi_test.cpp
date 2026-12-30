@@ -47,11 +47,13 @@ struct Player {
   std::vector<std::string> block(uint32_t frames) {
     std::vector<std::string> heard;
     midi.take(position, frames, [&](const EditorMidiMessage& m, uint32_t offset) {
+      if (heard.size() >= room) return false;
       char text[32];
       std::snprintf(text, sizeof(text), "%lld:%02x %d%s",
                     static_cast<long long>(position + offset), m.status, m.data1,
                     m.hostOnly ? "h" : "");
       heard.push_back(text + (m.port > 0 ? "@" + std::to_string(m.port) : ""));
+      return true;
     });
     position += frames;
     return heard;
@@ -68,6 +70,8 @@ struct Player {
 
   EditorMidi midi;
   int64_t position = 0;
+  // The messages the host takes with one block.
+  size_t room = SIZE_MAX;
 };
 
 using Heard = std::vector<std::string>;
@@ -258,6 +262,48 @@ int main() {
         expectEqual(heard.size() > 500, true);
         expectEqual(heard == expected, true);
       }
+    });
+  });
+
+  group("a host whose list is full", [] {
+    test("gets the rest with the next blocks, in its order", [] {
+      Player p(2);
+      p.room = 2;
+      p.play({0x90, 60, 100, 0x80, 60, 0, 0x90, 61, 100});
+      p.playAt(1, {0x90, 62, 100}, 10);
+      p.playAt(1, {0x90, 63, 100, 0x80, 63, 0}, 20);
+      expectEqual(p.block(64), Heard({"0:90 60", "0:80 60"}));
+      expectEqual(p.block(64), Heard({"64:90 61", "64:90 62h@1"}));
+      expectEqual(p.block(64), Heard({"128:90 63h@1", "128:80 63h@1"}));
+      expectEqual(p.block(64), Heard());
+      // All places are free again.
+      for (uint32_t i = 0; i < p.midi.maxWaiting(); ++i) {
+        expectEqual(p.playAt(1, {0x80, 60, 0}, 5000), true);
+      }
+      expectEqual(p.playAt(1, {0x80, 60, 0}, 5000), false);
+    });
+    test("gets the end of every note of an editor that goes", [] {
+      Player p(3);
+      p.playAt(1, {0x90, 60, 100, 0x90, 61, 100, 0xB0, 64, 127});
+      p.playAt(3, {0x90, 62, 100});
+      p.block(64);
+      p.playAt(3, {0x90, 63, 100}, 5000);
+      p.midi.release();
+      // The next editor plays already.
+      p.playAt(2, {0x90, 70, 100});
+      p.room = 1;
+      expectEqual(p.until(64 * 7, 64),
+                  Heard({"64:80 60h@1", "128:80 61h@1", "192:80 62h@3", "256:b0 64h@1",
+                         "320:90 70h@2"}));
+    });
+    test("that takes nothing keeps nobody from playing later", [] {
+      Player p(1);
+      p.room = 0;
+      p.playAt(1, {0x90, 60, 100});
+      p.playAt(1, {0x80, 60, 0}, 100);
+      expectEqual(p.until(640, 64), Heard());
+      p.room = SIZE_MAX;
+      expectEqual(p.block(64), Heard({"640:90 60h@1", "640:80 60h@1"}));
     });
   });
 

@@ -43,6 +43,8 @@ found in the LICENSE file in the root of this package.
   moves all behind it, and no block moves what is left
 - The notes an editor holds are known per output. An editor that goes ends them
   where they sound
+- A host whose list of events is full gets the rest with the next blocks, in its
+  order: a note does not lose its end
 - `AudShellMidiStatus` counts what was refused, what came late and what of the
   second input was lost, ten times a second at most
 
@@ -51,7 +53,8 @@ found in the LICENSE file in the root of this package.
 - `"remoteInput"` names it. `Engine::pushRemote` takes its events on the realtime
   thread, the control thread hands them on as soon as it wakes, not in its round of
   33 ms
-- `AudShellRemoteMidi` carries each message with the sample position it arrived at
+- `AudShellRemoteMidi` carries each message with the sample position it arrived at,
+  whole blocks at a time and by time: a host hands over controllers before notes
 
 ## Proof
 

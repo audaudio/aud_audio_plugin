@@ -48,6 +48,8 @@ found in the LICENSE file in the root of this package.
   verschiebt nicht mehr alles hinter ihr, und kein Block verschiebt den Rest
 - Die Noten, die ein Editor hält, sind je Ausgang bekannt. Geht der Editor, enden
   sie dort, wo sie klingen
+- Ein Host, dessen Liste voll ist, bekommt den Rest mit den nächsten Blöcken, in
+  seiner Reihenfolge: Keine Note verliert ihr Ende
 - `AudShellMidiStatus` zählt, was abgelehnt wurde, was zu spät kam und was vom
   zweiten Eingang verloren ging, höchstens zehnmal in der Sekunde
 
@@ -57,7 +59,8 @@ found in the LICENSE file in the root of this package.
   auf dem Realtime-Thread, der Control-Thread reicht sie weiter, sobald er
   aufwacht, nicht in seiner Runde von 33 ms
 - `AudShellRemoteMidi` trägt jede Nachricht mit der Sample-Position, an der sie
-  ankam
+  ankam, ganze Blöcke auf einmal und nach der Zeit: Ein Host übergibt Controller vor
+  Noten
 
 ## Nachweis
 

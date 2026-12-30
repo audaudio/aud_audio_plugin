@@ -25,8 +25,11 @@ found in the LICENSE file in the root of this package.
 - `Settings::keepsEditor`, from `"editorLifetime"`
 - Version 6 of the protocol: `AudShellWelcome.editorStays`, and `AudShellHidden`,
   with which an editor answers `AudShellHide` once it has left the window of a view
-- An editor that stays gets one welcome. Views come with `AudShellPlace` and
-  `AudShellShow`, and go with `AudShellHide`
+- An editor that stays gets one welcome, and another one when the host restores a
+  state: its own settings are those of before then. Views come with `AudShellPlace`
+  and `AudShellShow`, and go with `AudShellHide`
+- A host has to process an instance with such an editor also while it is silent
+  (`Settings::playsSilently`)
 
 ## Open Points
 

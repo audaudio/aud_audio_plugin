@@ -24,6 +24,7 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <type_traits>
 #include <vector>
 
 #include "aud_spsc_queue.hpp"
@@ -97,33 +98,37 @@ class EditorMidi {
 
   // ...........................................................................
   // [realtime] Hands the messages of the block of `frames` frames at
-  // `position` to `emit(message, offset)`, ordered by their offsets.
+  // `position` to `emit(message, offset)`, ordered by their offsets. An `emit` that
+  // returns false could not take the message, as the list of the host is full: it
+  // comes again with the next block, and all behind it.
   template <class Emit>
   void take(int64_t position, uint32_t frames, Emit emit) AUD_PLUGIN_NONBLOCKING {
     const uint32_t released = released_.load(std::memory_order_acquire);
-    Entry entry;
-    while (queue_->pop(entry)) {
+    while (hasNext_ || queue_->pop(next_)) {
+      hasNext_ = true;
       // The first message of a new editor: the old one is gone.
-      if (entry.editor != editor_) end(entry.editor, emit);
-      if (!entry.timed) {
-        send(entry.message, 0, emit);
-      } else if (entry.editor < released) {
+      if (next_.editor != editor_ && !end(next_.editor, emit)) return;
+      if (!next_.timed) {
+        if (!send(next_.message, 0, emit)) return;
+      } else if (next_.editor < released) {
         // It would only wait to be dropped below.
         forget();
       } else {
-        wait(entry);
+        wait(next_);
       }
+      hasNext_ = false;
     }
     // An editor may have gone since `released` was read; its successor's
     // messages have ended it above.
-    if (editor_ < released) end(released, emit);
+    if (editor_ < released && !end(released, emit)) return;
     const int64_t last = position + static_cast<int64_t>(frames);
     while (numWaiting_ > 0 && waiting_[0].at < last) {
-      const Entry due = pop();
-      forget();
+      const Entry& due = waiting_[0];
+      const int64_t offset = std::max<int64_t>(0, due.at - position);
+      if (!send(due.message, static_cast<uint32_t>(offset), emit)) return;
       if (due.at < position) late_.fetch_add(1, std::memory_order_relaxed);
-      send(due.message, static_cast<uint32_t>(std::max<int64_t>(0, due.at - position)),
-           emit);
+      pop();
+      forget();
     }
   }
 
@@ -171,47 +176,67 @@ class EditorMidi {
     return message;
   }
 
+  // Hands a message over; false when it was not taken. An `emit` without a result
+  // takes everything.
   template <class Emit>
-  void send(const EditorMidiMessage& message, uint32_t offset, Emit& emit) {
-    follow(message);
-    emit(message, offset);
+  static bool isTaken(const EditorMidiMessage& message, uint32_t offset, Emit& emit) {
+    if constexpr (std::is_void_v<decltype(emit(message, offset))>) {
+      emit(message, offset);
+      return true;
+    } else {
+      return emit(message, offset);
+    }
   }
 
-  // Ends the editor before `next`: what it left waiting, then its notes.
   template <class Emit>
-  void end(uint32_t next, Emit& emit) {
+  bool send(const EditorMidiMessage& message, uint32_t offset, Emit& emit) {
+    if (!isTaken(message, offset, emit)) return false;
+    follow(message);
+    return true;
+  }
+
+  // Ends the editor before `next`: what it left waiting, then its notes. False when
+  // some of them were not taken; the next call goes on with them.
+  template <class Emit>
+  bool end(uint32_t next, Emit& emit) {
     for (uint32_t i = 0; i < numWaiting_; ++i) forget();
     numWaiting_ = 0;
     for (size_t way = 0; way < numWays_; ++way) {
-      Held& held = held_[way];
       for (uint32_t channel = 0; channel < 16; ++channel) {
         for (uint32_t word = 0; word < 2; ++word) {
-          uint64_t keys = held.keys[channel][word];
-          held.keys[channel][word] = 0;
-          for (uint32_t key = word * 64; keys != 0; ++key, keys >>= 1) {
-            if ((keys & 1) == 0) continue;
-            emit(on(way, static_cast<uint8_t>(0x80 | channel),
-                    static_cast<uint8_t>(key)),
-                 0u);
+          uint64_t& held = held_[way].keys[channel][word];
+          for (uint32_t bit = 0; held != 0; ++bit) {
+            const uint64_t key = uint64_t{1} << bit;
+            if ((held & key) == 0) continue;
+            if (!isTaken(on(way, static_cast<uint8_t>(0x80 | channel),
+                            static_cast<uint8_t>(word * 64 + bit)),
+                         0, emit)) {
+              return false;
+            }
+            held &= ~key;
           }
         }
       }
     }
     // Behind all notes, which a pedal would hold.
     for (size_t way = 0; way < numWays_; ++way) {
-      for (uint32_t channel = 0; held_[way].pedals != 0; ++channel) {
-        const uint16_t bit = static_cast<uint16_t>(1u << channel);
-        if ((held_[way].pedals & bit) == 0) continue;
-        held_[way].pedals = static_cast<uint16_t>(held_[way].pedals & ~bit);
-        emit(on(way, static_cast<uint8_t>(0xB0 | channel), kSustain), 0u);
+      uint16_t& pedals = held_[way].pedals;
+      for (uint32_t channel = 0; pedals != 0; ++channel) {
+        const auto bit = static_cast<uint16_t>(1u << channel);
+        if ((pedals & bit) == 0) continue;
+        if (!isTaken(on(way, static_cast<uint8_t>(0xB0 | channel), kSustain), 0, emit)) {
+          return false;
+        }
+        pedals = static_cast<uint16_t>(pedals & ~bit);
       }
     }
     editor_ = next;
+    return true;
   }
 
   void follow(const EditorMidiMessage& message) AUD_PLUGIN_NONBLOCKING;
   void wait(const Entry& entry) AUD_PLUGIN_NONBLOCKING;
-  Entry pop() AUD_PLUGIN_NONBLOCKING;
+  void pop() AUD_PLUGIN_NONBLOCKING;
   static bool isLater(const Entry& a, const Entry& b);
   void forget() { timed_.fetch_sub(1, std::memory_order_release); }
 
@@ -229,6 +254,9 @@ class EditorMidi {
   std::unique_ptr<Entry[]> waiting_;
   uint32_t numWaiting_ = 0;
   uint32_t nextOrder_ = 0;
+  // The message out of the queue that is next, while the host did not take it.
+  Entry next_;
+  bool hasNext_ = false;
   uint32_t editor_ = 0;
   std::unique_ptr<Held[]> held_;
   size_t numWays_ = 0;

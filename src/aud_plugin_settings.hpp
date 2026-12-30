@@ -101,8 +101,10 @@ struct Settings {
 
   // ...........................................................................
   // Whether an instance has something to do while nothing sounds: a host has to
-  // process it all the time then.
-  bool playsSilently() const { return midiPorts > 0 || !remoteInput.empty(); }
+  // process it all the time then. An editor that stays may play at any time.
+  bool playsSilently() const {
+    return midiPorts > 0 || !remoteInput.empty() || keepsEditor;
+  }
 };
 
 // #############################################################################

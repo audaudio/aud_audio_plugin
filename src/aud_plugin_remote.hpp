@@ -53,8 +53,13 @@ class RemoteMidi {
   void push(const AudEvent& event, int64_t position) AUD_PLUGIN_NONBLOCKING;
 
   // ...........................................................................
-  // [control thread] What arrived since the last call, by time; what arrived at
-  // the same time is in its order.
+  // [realtime] The events of a block are complete: take() gives them from now on,
+  // never a part of them. False when there were none.
+  bool publish() AUD_PLUGIN_NONBLOCKING;
+
+  // ...........................................................................
+  // [control thread] What was published since the last call, by time; what arrived
+  // at the same time is in its order.
   std::vector<RemoteMessage> take();
 
   // ...........................................................................
@@ -63,6 +68,11 @@ class RemoteMidi {
 
  private:
   AudSpscQueue<RemoteMessage> queue_;
+  // The messages in the queue since the start: those pushed (realtime thread), those
+  // of whole blocks, and those taken (control thread).
+  uint64_t pushed_ = 0;
+  std::atomic<uint64_t> published_{0};
+  uint64_t taken_ = 0;
   std::atomic<uint64_t> lost_{0};
 };
 

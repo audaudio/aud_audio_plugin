@@ -270,9 +270,11 @@ class Engine {
 
   // ...........................................................................
   // [realtime] Hands `event`, a MIDI event of the next block that arrived at the
-  // second input, to the control thread, which tells the listeners; the graph
-  // does not get it. render() is called behind it.
+  // second input, to the control thread; the graph does not get it.
+  // publishRemote(), behind the last event of the block and before render(), lets
+  // the control thread tell the listeners.
   void pushRemote(const AudEvent& event) AUD_PLUGIN_NONBLOCKING;
+  void publishRemote() AUD_PLUGIN_NONBLOCKING;
 
   // ...........................................................................
   // [any thread] The events of the second input that found no room since the

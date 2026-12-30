@@ -26,8 +26,12 @@ found in the LICENSE file in the root of this package.
 - Version 6 des Protokolls: `AudShellWelcome.editorStays` und `AudShellHidden`, mit
   dem ein Editor auf `AudShellHide` antwortet, sobald er das Fenster einer Ansicht
   verlassen hat
-- Ein Editor, der bleibt, bekommt eine Begrüßung. Ansichten kommen mit
-  `AudShellPlace` und `AudShellShow` und gehen mit `AudShellHide`
+- Ein Editor, der bleibt, bekommt eine Begrüßung, und eine weitere, wenn der Host
+  einen Zustand zurückholt: Seine eigenen Einstellungen sind dann die von vorher.
+  Ansichten kommen mit `AudShellPlace` und `AudShellShow` und gehen mit
+  `AudShellHide`
+- Ein Host muss eine Instanz mit einem solchen Editor auch verarbeiten, während sie
+  still ist (`Settings::playsSilently`)
 
 ## Offene Punkte
 

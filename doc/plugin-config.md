@@ -78,6 +78,7 @@ format, e.g. its identity, to `plugin.json` and reads them itself.
   // How long the editor of an instance lives: "view", the default, ends it with
   // the view; "instance" keeps it from the first view on, or from the moment an
   // instance with a graph an editor made becomes active, until the instance ends.
+  // A host then processes the instance also while nothing sounds.
   "editorLifetime": "view",
   // The app group of the app the plugin ships in, which a sandboxed editor
   // shares with the plugin, and whose container is `shared:`.

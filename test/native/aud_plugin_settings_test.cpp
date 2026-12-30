@@ -125,6 +125,8 @@ int main() {
         const bool ok = parseSettings(R"({"schema": 1, "name": "x")" + keys + "}",
                                       kDocument, kPresets, &settings, &error);
         expectEqual(error.empty(), ok);
+        // A host has to process it while it is silent.
+        expectEqual(settings.playsSilently(), settings.keepsEditor);
         return ok ? int(settings.keepsEditor) : -1;
       };
       expectEqual(keeps(""), 0);

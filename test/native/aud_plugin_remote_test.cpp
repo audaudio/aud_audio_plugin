@@ -120,6 +120,10 @@ int main() {
       remote.push(controlChangeEvent(0, 74, 11, 200), 1000);
       remote.push(noteOnEvent(1, 60, 1, 30), 1000);
       remote.push(noteOffEvent(1, 60, 0, 0), 1000);
+      // Not a part of a block.
+      expectEqual(remote.take().size(), size_t{0});
+      expectEqual(remote.publish(), true);
+      expectEqual(remote.publish(), false);
       const std::vector<RemoteMessage> messages = remote.take();
       Heard heard;
       for (const RemoteMessage& m : messages) {
@@ -135,9 +139,11 @@ int main() {
       for (size_t i = 0; i < RemoteMidi::kCapacity + 7; ++i) {
         remote.push(noteOnEvent(0, 60, 1, 0), 0);
       }
+      remote.publish();
       expectEqual(remote.lost(), uint64_t{7});
       expectEqual(remote.take().size(), RemoteMidi::kCapacity);
       remote.push(noteOnEvent(0, 60, 1, 0), 0);
+      remote.publish();
       expectEqual(remote.lost(), uint64_t{7});
       expectEqual(remote.take().size(), size_t{1});
     });
@@ -161,6 +167,7 @@ int main() {
       opened.engine.pushRemote(noteOnEvent(0, 60, 1, 0));
       opened.engine.pushRemote(noteOnEvent(0, 61, 1, 100));
       opened.engine.pushRemote(noteOnEvent(0, 62, 1, kFrames - 1));
+      opened.engine.publishRemote();
       opened.render();
       editor.until(1);
       std::string heard;
@@ -175,6 +182,7 @@ int main() {
       std::vector<double> waits;
       for (size_t i = 1; i <= 21; ++i) {
         opened.engine.pushRemote(noteOnEvent(0, 60, 1, 0));
+        opened.engine.publishRemote();
         waits.push_back(editor.until(i));
         std::this_thread::sleep_for(std::chrono::milliseconds(3));
       }
@@ -187,6 +195,7 @@ int main() {
       EditorMidi midi;
       Editor editor(opened.engine, kGraphProtocolVersion, &midi);
       opened.engine.pushRemote(noteOnEvent(0, 60, 1, 0));
+      opened.engine.publishRemote();
       midi.play({0x90, 60, 100}, std::nullopt, false, 0, 48000, 3);
       expectEqual(editor.after(200), Heard());
     });
@@ -216,6 +225,7 @@ int main() {
         for (size_t i = 0; i < RemoteMidi::kCapacity + 5; ++i) {
           opened.engine.pushRemote(controlChangeEvent(0, 1, i % 128, 0));
         }
+        opened.engine.publishRemote();
       });
       editor.until(2);
       expectEqual(editor.after(50).back(),

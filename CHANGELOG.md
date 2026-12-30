@@ -6,6 +6,7 @@
 
 - Name MIDI outputs and hear a second MIDI input
 - Let an editor stay without a view
+- Reach an editor that stays and lose no end of a note
 
 ## 1.3.0 - 2026-12-27
 

@@ -151,10 +151,10 @@ void EditorMidi::wait(const Entry& entry) AUD_PLUGIN_NONBLOCKING {
   std::push_heap(waiting_.get(), waiting_.get() + numWaiting_, isLater);
 }
 
-// Takes the message that is due first.
-EditorMidi::Entry EditorMidi::pop() AUD_PLUGIN_NONBLOCKING {
+// Takes the message that is due first out of the heap.
+void EditorMidi::pop() AUD_PLUGIN_NONBLOCKING {
   std::pop_heap(waiting_.get(), waiting_.get() + numWaiting_, isLater);
-  return waiting_[--numWaiting_];
+  --numWaiting_;
 }
 
 }  // namespace aud_plugin

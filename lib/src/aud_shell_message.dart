@@ -275,7 +275,9 @@ final class AudShellWelcome extends AudShellMessage {
   /// Whether the instance keeps its editor without a view (version 6): the
   /// welcome may come before there is one, [AudShellShow] and [AudShellPlace]
   /// come with each view and [AudShellHide] when it goes, which the editor
-  /// answers with [AudShellHidden]. The connection ends with the instance.
+  /// answers with [AudShellHidden]. Another welcome comes when the host
+  /// restores a state: its [settings] replace those the editor has. The
+  /// connection ends with the instance.
   final bool editorStays;
 
   /// The index of the preset that plays, -1 for none.

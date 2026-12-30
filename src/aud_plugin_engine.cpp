@@ -401,7 +401,11 @@ void Engine::pushParam(uint32_t id, float plain) {
 // .............................................................................
 void Engine::pushRemote(const AudEvent& event) AUD_PLUGIN_NONBLOCKING {
   remote_.push(event, samplePosition());
-  wake_.post();
+}
+
+// .............................................................................
+void Engine::publishRemote() AUD_PLUGIN_NONBLOCKING {
+  if (remote_.publish()) wake_.post();
 }
 
 // .............................................................................
