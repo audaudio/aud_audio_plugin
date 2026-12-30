@@ -7,10 +7,9 @@
 - Give an instance MIDI ports in its configuration
 - Send editor MIDI to one output and count what is lost
 - Hand the second MIDI input to the editor
+- Describe MIDI ports and the second input
 
-RemoteMidi: a ring of 4096 messages that counts what is lost
-Engine::pushRemote wakes the control thread, listeners get remoteMidi
-The session sends remoteMidi and remoteLost to an editor of version 5
+README and a blog post
 
 ### Removed
 
