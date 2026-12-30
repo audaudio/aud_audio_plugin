@@ -44,13 +44,16 @@ format, e.g. its identity, to `plugin.json` and reads them itself.
   // default. A project saved before the plugin had one still loads. With the
   // package aud_audio_file an editor can record it.
   "inputs": 0,
-  // The MIDI outputs behind "MIDI Out", 0 to 255; 0 by default. An instance has
-  // them from its start, whatever its state is, as a host counts them once; the
-  // editor names them (AudShellPortNames) and plays them (AudShellMidi.port).
+  // The MIDI outputs behind the first one, "MIDI Out": 0 to 255, 0 by
+  // default. They exist from the start of an instance, whatever its state,
+  // as a host counts them once; the editor names them (AudShellPortNames),
+  // until then they are "Port 1" to "Port 64". A message of the editor names
+  // one by AudShellMidi.port.
   "midiPorts": 64,
-  // The name of a second MIDI input, whose notes and controllers reach the editor
-  // (AudShellRemoteMidi) and not the graph; none by default. A host processes a
-  // plugin with it or with further outputs also while nothing sounds.
+  // The name of a second MIDI input, whose notes and controllers reach the
+  // editor (AudShellRemoteMidi) and never the graph; none by default.
+  // A host processes a plugin with it or with further outputs also while nothing
+  // sounds.
   "remoteInput": "Example Remote",
   // The memory in MB an edit of the graph leaves free on iOS; 64 by default.
   "memoryReserveMB": 64,
@@ -137,12 +140,10 @@ machine it was saved on.
 ```json
 { "schema": 1, "preset": "AUD007871_Welcome_Combi",
   "params": { "123456": 0.2 }, "controls": { "slider": 0.5 },
-  "editor": "{...}" }
+  "editor": "{...}", "ports": ["Bass", "Drums", "Port 3"] }
 ```
 
-Once the editor named a MIDI output the state has their names as `"ports"`, in the
-order of the outputs and empty for a default one:
-
-```json
-{ "schema": 1, "ports": ["Strings", "", "Bass"] }
-```
+`ports` holds the names of the MIDI outputs behind the first one, once an
+editor gave one that is not its default; an instance nobody named writes no
+`ports`, as before. A list of another length than the outputs is taken as
+far as it goes.

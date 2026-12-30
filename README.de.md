@@ -113,6 +113,8 @@ final graph = await AudRemoteGraph.open(AudShellGraph.link(messages, send));
   Nachricht für einen Ausgang in seinem Graphen spielen
 - 1.024 Nachrichten eines Editors warten auf ihre Zeit, oder 256 je weiterem
   Ausgang; die Hälfte der Plätze ist für das Ende von Noten
+- Was in der Liste eines Hosts in einem Block keinen Platz hat, kommt mit dem
+  nächsten, in seiner Reihenfolge
 - Ein anderer Zustand des Projekts ersetzt den ganzen Graphen und mit ihm die
   vorübergehenden Knoten; der Zustand, der schon spielt, lässt sie stehen
 - Änderungen dürfen ein Graph-Dokument auf 12 MB bringen; unter iOS wird eine

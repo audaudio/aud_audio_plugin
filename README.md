@@ -73,14 +73,6 @@ final graph = await AudRemoteGraph.open(AudShellGraph.link(messages, send));
   graph while its view is open
 - `AudShellMidi` plays at such a sample position with `at`, and only at the
   host's MIDI output with `hostOnly`
-- A plugin may have up to 255 MIDI outputs behind "MIDI Out", `midiPorts` of its
-  welcome: `AudShellPortNames` names them, `AudShellMidi.port` plays one, which only
-  the host hears
-- `AudShellRemoteMidi` brings what arrived at a second MIDI input of the plugin,
-  each message with its sample position; the graph gets none of it
-- `AudShellMidiStatus` counts the MIDI that found no room or came late
-- With `"editorLifetime": "instance"` in `plugin.json` the editor stays without a view
-  (`editorStays` of the welcome); it answers `AudShellHide` with `AudShellHidden`
 - `graph.sendMidi` plays one node alone, which neither the host nor another node
   hears; what is held ends with the connection of the editor
 - A node an editor needs only for itself, e.g. a recorder or a preview, is created
@@ -88,6 +80,14 @@ final graph = await AudRemoteGraph.open(AudShellGraph.link(messages, send));
   not count as changed for it, and it goes with the connection of the editor, also
   when the window closes without a word to it
 - `AudShellSettings` takes 4 MB; plugins before version 4 keep 256 KB
+- From version 5 an instance may have further MIDI outputs (`midiPorts` of
+  `plugin.json`), which `AudShellPortNames` names and `AudShellMidi.port`
+  plays at, and a second MIDI input (`remoteInput`), whose messages reach the
+  editor as `AudShellRemoteMidi` and never the graph; `AudShellMidiStatus`
+  tells what was refused, late or lost
+- With `"editorLifetime": "instance"` in `plugin.json` the editor stays without a view
+  (`editorStays` of the welcome, version 6); it answers `AudShellHide` with
+  `AudShellHidden`
 - `AudSharedFolder.path` gives an app the folder its plugins find at
   `shared:<path>`
 
@@ -107,8 +107,10 @@ final graph = await AudRemoteGraph.open(AudShellGraph.link(messages, send));
 - The number of MIDI outputs is fixed by `plugin.json`; an editor asks the welcome
   for it, as a plugin before version 5 of the protocol would play a message for an
   output in its graph
-- 1,024 messages of an editor wait for their time, or 256 for each further output;
-  half of the places are for what ends a note
+- 1,024 messages of an editor wait for their time, or 256 for each further output if
+  these are more; half of the places are for what ends a note
+- What the list of a host has no room for in a block comes with the next one, in its
+  order
 - Another state of the project replaces the whole graph, and the temporary nodes with
   it; the state that plays already leaves them
 - Edits may make a graph document 12 MB long; an edit that creates a node or

@@ -4,22 +4,19 @@
 // Use of this source code is governed by terms that can be
 // found in the LICENSE file in the root of this package.
 
-// The MIDI of the second input of an instance, on its way from the realtime
-// thread to the editor: what arrives there plays the editor, not the graph. A
-// message carries the sample position of the graph at its frame, the clock an
-// editor names the times of its own messages on, so that an answer can leave a
-// fixed time behind its cause.
+// The messages of the second MIDI input of an instance on their way from the
+// realtime thread to the editor, which answers them; they never reach the
+// graph. A ring of fixed size between the realtime thread and one reader, which
+// gets the messages of whole blocks by their time; what finds no room is
+// counted.
 
 #ifndef AUD_PLUGIN_REMOTE_HPP
 #define AUD_PLUGIN_REMOTE_HPP
 
 #include <atomic>
-#include <cstddef>
 #include <cstdint>
 #include <vector>
 
-#include "aud_audio_graph.h"
-#include "aud_json.hpp"
 #include "aud_spsc_queue.hpp"
 
 #include "aud_plugin_config.hpp"
@@ -27,58 +24,54 @@
 namespace aud_plugin {
 
 // #############################################################################
-// A MIDI 1.0 channel voice message and the sample position it arrived at.
-struct RemoteMessage {
+// One MIDI 1.0 channel voice message of the second input and the sample
+// position of the graph it arrived at.
+struct RemoteEvent {
+  uint8_t bytes[3] = {0, 0, 0};
+  // 2 or 3.
+  uint8_t size = 0;
   int64_t at = 0;
-  uint8_t status = 0;
-  uint8_t data1 = 0;
-  uint8_t data2 = 0;
 };
 
 // #############################################################################
-// The messages between the realtime thread, which pushes them, and the control
-// thread, which takes them.
+// The ring; see above.
 class RemoteMidi {
  public:
   // ...........................................................................
-  // The messages that find room between two looks of the control thread.
-  static constexpr size_t kCapacity = 4096;
+  // The messages that fit into the ring.
+  static constexpr uint32_t kCapacity = 4096;
 
   // ...........................................................................
   RemoteMidi();
 
   // ...........................................................................
-  // [realtime] Takes `event`, a MIDI event of the block that starts at
-  // `position`. Without room it is lost and counted.
-  void push(const AudEvent& event, int64_t position) AUD_PLUGIN_NONBLOCKING;
+  // [realtime] Puts `event` into the ring; false and counted when it is full.
+  bool push(const RemoteEvent& event) AUD_PLUGIN_NONBLOCKING;
 
   // ...........................................................................
-  // [realtime] The events of a block are complete: take() gives them from now on,
-  // never a part of them. False when there were none.
+  // [realtime] The messages of a block are complete: take() gives them from now
+  // on, never a part of them. False when there were none.
   bool publish() AUD_PLUGIN_NONBLOCKING;
 
   // ...........................................................................
-  // [control thread] What was published since the last call, by time; what arrived
-  // at the same time is in its order.
-  std::vector<RemoteMessage> take();
+  // [the reader] Appends what was published since the last call to `events`, by
+  // its time; what arrived at one time stays in its order. A host hands over the
+  // controllers of a block apart from its notes.
+  void take(std::vector<RemoteEvent>* events);
 
   // ...........................................................................
-  // [any thread] The messages lost since the start.
+  // [any thread] The messages that found no room since the start.
   uint64_t lost() const { return lost_.load(std::memory_order_relaxed); }
 
  private:
-  AudSpscQueue<RemoteMessage> queue_;
-  // The messages in the queue since the start: those pushed (realtime thread), those
-  // of whole blocks, and those taken (control thread).
+  AudSpscQueue<RemoteEvent> ring_;
+  // The messages in the ring since the start: those pushed (realtime thread),
+  // those of whole blocks, and those taken (the reader).
   uint64_t pushed_ = 0;
   std::atomic<uint64_t> published_{0};
   uint64_t taken_ = 0;
   std::atomic<uint64_t> lost_{0};
 };
-
-// #############################################################################
-// The message `remoteMidi` (AudShellRemoteMidi) with `messages`.
-aud::Json remoteMidiJson(const std::vector<RemoteMessage>& messages);
 
 }  // namespace aud_plugin
 

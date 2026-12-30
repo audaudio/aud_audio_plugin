@@ -4,9 +4,21 @@
 
 ### Changed
 
-- Name MIDI outputs and hear a second MIDI input
 - Let an editor stay without a view
 - Reach an editor that stays and lose no end of a note
+
+## 1.4.0 - 2026-12-30
+
+### Changed
+
+- Give an instance MIDI ports in its configuration
+- Send editor MIDI to one output and count what is lost
+- Hand the second MIDI input to the editor
+- Describe MIDI ports and the second input
+
+### Removed
+
+- Pass the tests and their coverage on Windows
 
 ## 1.3.0 - 2026-12-27
 
@@ -61,7 +73,6 @@
 - Add the blog post of this change, in English and German
 
 - Bring the README to the README template, in English and German
-
 
 ## 0.1.0 - 2026-10-26
 

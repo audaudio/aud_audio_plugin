@@ -4,104 +4,100 @@
 // Use of this source code is governed by terms that can be
 // found in the LICENSE file in the root of this package.
 
-// The names of the further MIDI outputs (aud_plugin_ports.hpp).
+// The names of the MIDI outputs of an instance.
 
-#include "aud_plugin_ports.hpp"
+#include <string>
+#include <vector>
 
 #include "aud_plugin_harness.hpp"
+#include "aud_plugin_ports.hpp"
 
-using namespace aud_plugin;
+using aud_plugin::Ports;
 using aud_plugin_test::expectEqual;
 using aud_plugin_test::group;
 using aud_plugin_test::test;
 
-namespace {
-
-using Names = std::vector<std::string>;
-
-Names all(const Ports& ports) {
-  Names names;
-  for (uint32_t port = 1; port <= ports.count(); ++port) {
-    names.push_back(ports.name(port));
-  }
-  return names;
-}
-
-bool is(Ports::Change change, Ports::Change expected) { return change == expected; }
-
-}  // namespace
-
 int main() {
-  group("Ports", [] {
-    test("have a default name each", [] {
-      expectEqual(all(Ports(3)), Names({"Port 1", "Port 2", "Port 3"}));
-      expectEqual(Ports(0).count(), 0u);
-      expectEqual(Ports(3).name(0), std::string());
-      expectEqual(Ports(3).name(4), std::string());
-      expectEqual(Ports(1000).count(), 255u);
+  group("the names of the outputs", [] {
+    test("are Port 1 to Port N until an editor names them", [] {
+      const Ports ports(3);
+      expectEqual(ports.count(), 3u);
+      expectEqual(ports.name(1), std::string("Port 1"));
+      expectEqual(ports.name(3), std::string("Port 3"));
+      expectEqual(ports.name(0), std::string());
+      expectEqual(ports.name(4), std::string());
+      expectEqual(ports.saved().empty(), true);
     });
-  });
 
-  group("rename", [] {
-    test("tells whether a name is another one", [] {
+    test("are set all at once and say whether one changed", [] {
       Ports ports(2);
-      expectEqual(is(ports.rename({"Strings", "Bass"}), Ports::Change::renamed), true);
-      expectEqual(all(ports), Names({"Strings", "Bass"}));
-      expectEqual(is(ports.rename({"Strings", "Bass"}), Ports::Change::none), true);
-      expectEqual(is(ports.rename({"Strings", ""}), Ports::Change::renamed), true);
-      expectEqual(all(ports), Names({"Strings", "Port 2"}));
-      // The default written out is the default.
-      expectEqual(is(ports.rename({"Strings", "Port 2"}), Ports::Change::none), true);
+      bool changed = false;
+      std::string error;
+      expectEqual(ports.set({"Bass", "Drums"}, &changed, &error), true);
+      expectEqual(changed, true);
+      expectEqual(ports.name(2), std::string("Drums"));
+      expectEqual(ports.set({"Bass", "Drums"}, &changed, &error), true);
+      expectEqual(changed, false);
+      expectEqual(ports.saved(), std::vector<std::string>({"Bass", "Drums"}));
     });
-    test("refuses a list of another length", [] {
-      Ports ports(2);
-      ports.rename({"a", "b"});
-      expectEqual(is(ports.rename({"c"}), Ports::Change::refused), true);
-      expectEqual(is(ports.rename({"c", "d", "e"}), Ports::Change::refused), true);
-      expectEqual(all(ports), Names({"a", "b"}));
-      expectEqual(is(Ports(0).rename({}), Ports::Change::none), true);
-    });
-    test("cuts a name between two characters", [] {
-      const std::string letters(126, 'x');
-      Ports ports(4);
-      ports.rename({letters + "yz", letters + "\xC3\xA4z",
-                    // Two code units, of which only one would fit.
-                    letters + "\xF0\x9F\x8E\xB9", "\xE2\x82\xAC\xFF"});
-      expectEqual(all(ports), Names({letters + "y", letters + "\xC3\xA4", letters,
-                                     "\xE2\x82\xAC\xFF"}));
-    });
-  });
 
-  group("saved", [] {
-    test("is empty while every name is a default", [] {
+    test("refuse a list of another length", [] {
       Ports ports(2);
-      expectEqual(ports.saved(), Names());
-      ports.rename({"", "Port 2"});
-      expectEqual(ports.saved(), Names());
-      ports.rename({"", "Bass"});
-      expectEqual(ports.saved(), Names({"", "Bass"}));
+      bool changed = true;
+      std::string error;
+      expectEqual(ports.set({"Bass"}, &changed, &error), false);
+      expectEqual(changed, false);
+      expectEqual(error, std::string("portNames has 1 names for 2 outputs"));
+      expectEqual(ports.name(1), std::string("Port 1"));
     });
-    test("goes back with restore", [] {
+
+    test("turn an empty name into the default", [] {
+      Ports ports(2);
+      bool changed = false;
+      ports.set({"", "Keys"}, &changed, nullptr);
+      expectEqual(ports.name(1), std::string("Port 1"));
+      ports.set({"Port 1", "Port 2"}, &changed, nullptr);
+      expectEqual(changed, true);
+      expectEqual(ports.saved().empty(), true);
+    });
+
+    test("are cut to 127 code units of UTF-16 at a character", [] {
+      expectEqual(Ports::clip(std::string(200, 'a')).size(), size_t{127});
+      // An umlaut is one unit and two bytes.
+      std::string umlauts;
+      for (int i = 0; i < 130; ++i) umlauts += "\xC3\xA4";
+      expectEqual(Ports::clip(umlauts).size(), size_t{254});
+      // A character beyond the basic plane is two units: the last that would
+      // pass 127 stays out whole.
+      std::string emoji = std::string(126, 'a') + "\xF0\x9F\x8E\xB9";
+      expectEqual(Ports::clip(emoji), std::string(126, 'a'));
+      emoji = std::string(125, 'a') + "\xF0\x9F\x8E\xB9";
+      expectEqual(Ports::clip(emoji).size(), size_t{129});
+      // A byte that is no UTF-8 ends a name.
+      expectEqual(Ports::clip("Bass\xFFTail"), std::string("Bass"));
+      expectEqual(Ports::clip("Bass\xC3"), std::string("Bass"));
+    });
+
+    test("of a state are taken as far as they go", [] {
       Ports ports(3);
-      ports.rename({"Strings", "", "Bass"});
-      Ports other(3);
-      expectEqual(other.restore(ports.saved()), true);
-      expectEqual(all(other), Names({"Strings", "Port 2", "Bass"}));
-      expectEqual(other.restore(ports.saved()), false);
-      // A state without names has the defaults.
-      expectEqual(other.restore({}), true);
-      expectEqual(all(other), all(Ports(3)));
+      expectEqual(ports.restore({"Bass"}), true);
+      expectEqual(ports.name(1), std::string("Bass"));
+      expectEqual(ports.name(2), std::string("Port 2"));
+      expectEqual(ports.restore({"A", "B", "C", "D"}), true);
+      expectEqual(ports.name(3), std::string("C"));
+      expectEqual(ports.restore({}), true);
+      expectEqual(ports.saved().empty(), true);
+      expectEqual(ports.restore({}), false);
     });
-    test("goes as far as an instance has outputs", [] {
-      Ports fewer(1);
-      expectEqual(fewer.restore({"a", "b", "c"}), true);
-      expectEqual(all(fewer), Names({"a"}));
-      Ports more(3);
-      more.rename({"x", "y", "z"});
-      expectEqual(more.restore({"a"}), true);
-      expectEqual(all(more), Names({"a", "Port 2", "Port 3"}));
+
+    test("of an instance without outputs are none", [] {
+      Ports ports;
+      expectEqual(ports.count(), 0u);
+      bool changed = true;
+      expectEqual(ports.set({}, &changed, nullptr), true);
+      expectEqual(changed, false);
+      expectEqual(ports.restore({"Bass"}), false);
     });
   });
-
   return aud_plugin_test::finish();
 }

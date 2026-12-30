@@ -137,63 +137,7 @@ int main() {
     });
   });
 
-  group("the MIDI ports", [] {
-    const auto read = [](const std::string& keys, Settings* settings) {
-      std::string error;
-      const bool ok =
-          parseSettings(R"({"schema": 1, "name": "x")" + keys + "}", kDocument,
-                        kPresets, settings, &error);
-      expectEqual(error.empty(), ok);
-      return ok;
-    };
-    test("are none by default", [=] {
-      Settings settings;
-      expectEqual(read("", &settings), true);
-      expectEqual(settings.midiPorts, 0u);
-      expectEqual(settings.remoteInput, std::string());
-      expectEqual(settings.playsSilently(), false);
-    });
-    test("are a number and a name", [=] {
-      Settings settings;
-      expectEqual(read(R"(, "midiPorts": 64, "remoteInput": "Remote")", &settings), true);
-      expectEqual(settings.midiPorts, 64u);
-      expectEqual(settings.remoteInput, std::string("Remote"));
-      expectEqual(settings.playsSilently(), true);
-      Settings most;
-      expectEqual(read(R"(, "midiPorts": 255, "remoteInput": null)", &most), true);
-      expectEqual(most.playsSilently(), true);
-      Settings remote;
-      expectEqual(read(R"(, "remoteInput": "Remote")", &remote), true);
-      expectEqual(remote.playsSilently(), true);
-    });
-    test("have their limits", [=] {
-      for (const char* keys :
-           {R"(, "midiPorts": 256)", R"(, "midiPorts": -1)", R"(, "midiPorts": 1.5)",
-            R"(, "midiPorts": "4")", R"(, "remoteInput": 1)"}) {
-        Settings settings;
-        expectEqual(read(keys, &settings), false);
-      }
-    });
-  });
-
   group("state", [] {
-    test("keeps the names of the MIDI outputs", [] {
-      ShellState state;
-      state.preset = "a";
-      // Nothing for an instance nobody named an output of.
-      const std::string before = encodeState(state);
-      expectEqual(before, std::string(R"({"schema":1,"preset":"a","params":{},"controls":{}})"));
-      state.ports = {"Strings", "", "B\xC3\xA4sse"};
-      ShellState back;
-      std::string error;
-      expectEqual(decodeState(encodeState(state), &back, &error), true);
-      expectEqual(back.ports, state.ports);
-      ShellState old;
-      expectEqual(decodeState(before, &old, &error), true);
-      expectEqual(old.ports.size(), size_t{0});
-      expectEqual(decodeState(R"({"schema": 1, "ports": "x"})", &back, &error), false);
-      expectEqual(decodeState(R"({"schema": 1, "ports": ["x", 1]})", &back, &error), false);
-    });
     test("carries the document of an edited graph in schema 2", [] {
       ShellState state;
       state.preset = "a";
@@ -252,6 +196,75 @@ int main() {
       state.editor = std::string(kMaxEditorSettings + 1, 'x');
       expectEqual(decodeState(encodeState(state), &back, &error), false);
       expectEqual(decodeState(R"({"schema": 1, "editor": 3})", &back, &error), false);
+    });
+  });
+
+  group("MIDI ports", [] {
+    const auto config = [](const std::string& keys) {
+      return R"({"schema": 1, "name": "Test")" + keys + "}";
+    };
+    test("are none without the keys", [&] {
+      Settings settings;
+      std::string error;
+      expectEqual(parseSettings(config(""), kDocument, kPresets, &settings, &error), true);
+      expectEqual(settings.midiPorts, 0u);
+      expectEqual(settings.remoteInput, std::string());
+      expectEqual(settings.playsSilently(), false);
+    });
+    test("are counted and the remote input named by the configuration", [&] {
+      Settings settings;
+      std::string error;
+      expectEqual(parseSettings(config(R"(, "midiPorts": 64, "remoteInput": "Remote")"),
+                                kDocument, kPresets, &settings, &error),
+                  true);
+      expectEqual(settings.midiPorts, 64u);
+      expectEqual(settings.remoteInput, std::string("Remote"));
+      expectEqual(settings.playsSilently(), true);
+      Settings remote;
+      expectEqual(parseSettings(config(R"(, "remoteInput": "Remote")"), kDocument,
+                                kPresets, &remote, &error),
+                  true);
+      expectEqual(remote.playsSilently(), true);
+      Settings most;
+      expectEqual(parseSettings(config(R"(, "midiPorts": 255)"), kDocument, kPresets,
+                                &most, &error),
+                  true);
+      expectEqual(most.midiPorts, kMaxMidiPorts);
+    });
+    test("refuse a count beyond a byte or of another kind", [&] {
+      Settings settings;
+      std::string error;
+      for (const char* keys : {R"(, "midiPorts": 256)", R"(, "midiPorts": -1)",
+                               R"(, "midiPorts": 1.5)", R"(, "midiPorts": "64")",
+                               R"(, "remoteInput": 3)"}) {
+        expectEqual(parseSettings(config(keys), kDocument, kPresets, &settings, &error),
+                    false);
+      }
+      expectEqual(error, std::string("plugin.json.remoteInput is no text"));
+    });
+    test("keep their names in the state", [&] {
+      ShellState state;
+      state.preset = "a";
+      state.ports = {"Bass", "Drums"};
+      ShellState back;
+      std::string error;
+      expectEqual(decodeState(encodeState(state), &back, &error), true);
+      expectEqual(back.ports, state.ports);
+    });
+    test("leave a state without names as it was", [&] {
+      ShellState state;
+      state.preset = "a";
+      expectEqual(encodeState(state).find("ports"), std::string::npos);
+      ShellState back;
+      std::string error;
+      expectEqual(decodeState(R"({"schema": 1, "preset": "a"})", &back, &error), true);
+      expectEqual(back.ports.empty(), true);
+    });
+    test("refuse names that are no list of texts", [&] {
+      ShellState back;
+      std::string error;
+      expectEqual(decodeState(R"({"schema": 1, "ports": "Bass"})", &back, &error), false);
+      expectEqual(decodeState(R"({"schema": 1, "ports": [1]})", &back, &error), false);
     });
   });
   return aud_plugin_test::finish();

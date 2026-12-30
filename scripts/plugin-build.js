@@ -61,11 +61,11 @@ function coreSources(platform) {
   return [
     'aud_plugin_bundle.cpp',
     'aud_plugin_editor_midi.cpp',
+    'aud_plugin_remote.cpp',
     'aud_plugin_engine.cpp',
     'aud_plugin_graph.cpp',
     'aud_plugin_midi.cpp',
     'aud_plugin_ports.cpp',
-    'aud_plugin_remote.cpp',
     'aud_plugin_settings.cpp',
     'aud_plugin_sync.cpp',
     'aud_plugin_transport.cpp',

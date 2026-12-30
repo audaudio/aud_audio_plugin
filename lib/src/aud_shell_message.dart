@@ -14,11 +14,11 @@ import 'package:aud_audio_graph/aud_audio_graph.dart';
 /// settings: [AudShellSettings] and [AudShellWelcome.settings]. Version 4 adds
 /// the graph of the instance, [AudShellGraph], and its [AudShellTransport], a
 /// time and a way for [AudShellMidi], and longer [AudShellSettings]. Version 5
-/// adds the further MIDI outputs of an instance, [AudShellWelcome.midiPorts],
-/// [AudShellPortNames] and [AudShellMidi.port], its second MIDI input,
-/// [AudShellRemoteMidi], and [AudShellMidiStatus]. Version 6 adds an editor
-/// that stays without a view: [AudShellWelcome.editorStays] and
-/// [AudShellHidden].
+/// adds the MIDI outputs of an instance and its second MIDI input:
+/// [AudShellWelcome.midiPorts] and [AudShellWelcome.hasRemoteInput],
+/// [AudShellPortNames], [AudShellMidi.port], [AudShellRemoteMidi] and
+/// [AudShellMidiStatus]. Version 6 adds an editor that stays without a view:
+/// [AudShellWelcome.editorStays] and [AudShellHidden].
 const int audShellProtocolVersion = 6;
 
 // #############################################################################
@@ -253,23 +253,14 @@ final class AudShellWelcome extends AudShellMessage {
         editorStays: json['editorStays'] == true,
       );
 
-  /// The presets of the plugin, in the order of its program list (version
-  /// 2); empty for a plugin without.
-  final List<AudShellPresetInfo> presets;
-
-  /// The settings the editor sent last for the instance ([AudShellSettings],
-  /// version 3), which the plugin keeps with the host's project; empty when
-  /// there are none.
-  final String settings;
-
-  /// The number of MIDI outputs the instance has behind "MIDI Out" (version 5),
-  /// 0 for none. An editor names them with [AudShellPortNames] and plays them
-  /// with [AudShellMidi.port]; without any it does neither, as an instance of
-  /// an older version would play the message in its graph.
+  /// The MIDI outputs of the instance behind its first one (version 5): an
+  /// [AudShellMidi] names one of them by [AudShellMidi.port], from 1 to this
+  /// number; [AudShellPortNames] names them all. 0 for none, and for a plugin
+  /// of an older version, which would play such a message in its graph.
   final int midiPorts;
 
-  /// Whether the instance has a second MIDI input (version 5), whose messages
-  /// come as [AudShellRemoteMidi].
+  /// Whether the instance has a second MIDI input, whose messages reach the
+  /// editor as [AudShellRemoteMidi] instead of the graph (version 5).
   final bool hasRemoteInput;
 
   /// Whether the instance keeps its editor without a view (version 6): the
@@ -279,6 +270,15 @@ final class AudShellWelcome extends AudShellMessage {
   /// restores a state: its [settings] replace those the editor has. The
   /// connection ends with the instance.
   final bool editorStays;
+
+  /// The presets of the plugin, in the order of its program list (version
+  /// 2); empty for a plugin without.
+  final List<AudShellPresetInfo> presets;
+
+  /// The settings the editor sent last for the instance ([AudShellSettings],
+  /// version 3), which the plugin keeps with the host's project; empty when
+  /// there are none.
+  final String settings;
 
   /// The index of the preset that plays, -1 for none.
   final int preset;
@@ -314,9 +314,9 @@ final class AudShellWelcome extends AudShellMessage {
     'presets': [for (final preset in presets) preset.toJson()],
     'preset': preset,
     'settings': settings,
-    'midiPorts': midiPorts,
-    'hasRemoteInput': hasRemoteInput,
-    'editorStays': editorStays,
+    if (midiPorts > 0) 'midiPorts': midiPorts,
+    if (hasRemoteInput) 'hasRemoteInput': true,
+    if (editorStays) 'editorStays': true,
   };
 }
 
@@ -558,8 +558,8 @@ final class AudShellTransport extends AudShellMessage {
 /// records them.
 ///
 /// A plugin whose welcome names a version below 4 knows neither [at] nor
-/// [hostOnly]: it plays the message at once and in the graph. One below version
-/// 5 does not know [port].
+/// [hostOnly]: it plays the message at once and in the graph. One below 5 does
+/// not know [port].
 final class AudShellMidi extends AudShellMessage {
   /// Creates the message.
   const AudShellMidi(
@@ -582,25 +582,24 @@ final class AudShellMidi extends AudShellMessage {
     instance: _instance(json),
   );
 
+  /// The MIDI output the messages leave at, from 1 to
+  /// [AudShellWelcome.midiPorts] (version 5): to the host only, there, at
+  /// their time; neither the graph nor the first output gets them. Null sends
+  /// them as [hostOnly] says. The plugin refuses a port beyond its outputs.
+  final int? port;
+
   /// Complete MIDI 1.0 messages with their status bytes.
   final List<int> bytes;
 
   /// The sample position of the graph the messages play at, which
   /// [AudShellTransport.samplePosition] tells; null plays them at once, as does
-  /// a time that is over. At most 1024 messages wait, or 256 for each of the
-  /// [AudShellWelcome.midiPorts] when these are more, none longer than ten
-  /// seconds. Half of the places are for what ends a note or lifts the pedal.
-  /// The plugin drops what is beyond and tells it with [AudShellMidiStatus].
+  /// a time that is over. At most 1024 messages wait, none longer than ten
+  /// seconds; the plugin drops what is beyond.
   final int? at;
 
   /// Whether the messages go to the MIDI output of the plugin only, not into
   /// its graph.
   final bool hostOnly;
-
-  /// The MIDI output behind "MIDI Out" the messages leave at, from 1 to
-  /// [AudShellWelcome.midiPorts] (version 5): only the host hears them, at this
-  /// output. Null for "MIDI Out" and the graph.
-  final int? port;
 
   @override
   Map<String, Object?> toJson() => {
@@ -614,10 +613,11 @@ final class AudShellMidi extends AudShellMessage {
 }
 
 // #############################################################################
-/// To the plugin: the names of its MIDI outputs behind "MIDI Out" (version 5).
-/// The host shows them, and is told when one is another than before. The plugin
-/// keeps them with the project of the host, so that they are there before an
-/// editor runs.
+/// The editor names the MIDI outputs of the instance (version 5): all
+/// [AudShellWelcome.midiPorts] of them, the first is output 1. The plugin
+/// refuses a list of another length. An empty name is "Port 12"; a name is cut
+/// to 127 code units of UTF-16. The host learns the names once per change, and
+/// the plugin keeps them in its state.
 final class AudShellPortNames extends AudShellMessage {
   /// Creates the message.
   const AudShellPortNames(this.names, {super.instance});
@@ -628,12 +628,7 @@ final class AudShellPortNames extends AudShellMessage {
         for (final name in json['names']! as List<Object?>) name! as String,
       ], instance: _instance(json));
 
-  /// The longest name in code units of UTF-16; the plugin cuts a longer one.
-  static const int maxLength = 127;
-
-  /// The names of all outputs, the first is that of output 1: as many as
-  /// [AudShellWelcome.midiPorts], the plugin refuses another number. An empty
-  /// one stands for the default, "Port 1".
+  /// The names, the first is output 1.
   final List<String> names;
 
   @override
@@ -645,36 +640,34 @@ final class AudShellPortNames extends AudShellMessage {
 }
 
 // #############################################################################
-/// A MIDI message that arrived at the second input of a plugin.
+/// A MIDI message that arrived at the second MIDI input of the instance.
 final class AudShellRemoteEvent {
   /// Creates the event.
-  const AudShellRemoteEvent(this.bytes, {required this.at});
+  const AudShellRemoteEvent(this.bytes, this.at);
 
   /// An event from [toJson].
   factory AudShellRemoteEvent.fromJson(Map<String, Object?> json) =>
       AudShellRemoteEvent([
         for (final byte in json['bytes']! as List<Object?>)
           (byte! as num).toInt(),
-      ], at: _int(json, 'at'));
+      ], _int(json, 'at'));
 
-  /// A MIDI 1.0 channel voice message with its status byte.
+  /// One complete MIDI 1.0 channel voice message.
   final List<int> bytes;
 
   /// The sample position of the graph it arrived at, on the clock of
-  /// [AudShellMidi.at]: an answer at this time plus a fixed number leaves that
-  /// many frames behind it, as long as the number is larger than the way to the
-  /// editor and back took.
+  /// [AudShellMidi.at]: an answer at [at] plus a fixed number of frames
+  /// leaves that far behind its cause, as long as the way took less.
   final int at;
 
   /// The event as JSON.
   Map<String, Object?> toJson() => {'bytes': bytes, 'at': at};
 }
 
-// #############################################################################
-/// From the plugin: what arrived at its second MIDI input (version 5), notes,
-/// controllers, pressure and pitch bend of all channels. The graph gets none
-/// of it. Only an instance whose welcome has [AudShellWelcome.hasRemoteInput]
-/// sends it.
+/// What arrived at the second MIDI input of the instance since the last such
+/// message (version 5): notes, and the controllers, the pressure and the pitch
+/// bend of all 16 channels, which never reach the graph. Sent to an editor
+/// whose hello says 5 or more, and never left out.
 final class AudShellRemoteMidi extends AudShellMessage {
   /// Creates the message.
   const AudShellRemoteMidi(this.events, {super.instance});
@@ -686,7 +679,7 @@ final class AudShellRemoteMidi extends AudShellMessage {
           AudShellRemoteEvent.fromJson(event! as Map<String, Object?>),
       ], instance: _instance(json));
 
-  /// What arrived since the last message, by time.
+  /// The events of whole blocks of the host, by their time.
   final List<AudShellRemoteEvent> events;
 
   @override
@@ -698,35 +691,37 @@ final class AudShellRemoteMidi extends AudShellMessage {
 }
 
 // #############################################################################
-/// From the plugin: how much MIDI got lost or came late since the editor
-/// connected (version 5). It comes when a number changed, ten times a second at
-/// most; an editor that hears none lost nothing.
+/// What the MIDI of the editor and of the second input lost (version 5): the
+/// counts since the instance started, sent when one changed, ten times a second
+/// at most, to an editor whose hello says 5 or more.
 final class AudShellMidiStatus extends AudShellMessage {
   /// Creates the message.
   const AudShellMidiStatus({
+    this.refused = 0,
+    this.late = 0,
+    this.remoteLost = 0,
     super.instance,
-    required this.refused,
-    required this.late,
-    required this.remoteLost,
   });
 
   /// A message from [toJson].
   factory AudShellMidiStatus.fromJson(Map<String, Object?> json) =>
       AudShellMidiStatus(
-        refused: _int(json, 'refused'),
-        late: _int(json, 'late'),
-        remoteLost: _int(json, 'remoteLost'),
+        refused: (json['refused'] as num?)?.toInt() ?? 0,
+        late: (json['late'] as num?)?.toInt() ?? 0,
+        remoteLost: (json['remoteLost'] as num?)?.toInt() ?? 0,
         instance: _instance(json),
       );
 
-  /// The messages of [AudShellMidi] the plugin did not take: too many waited,
-  /// the time was too far ahead, or the instance has no such output.
+  /// Messages of the editor the instance could not take: no room, a time too
+  /// far ahead, a port beyond its outputs.
   final int refused;
 
-  /// Those whose [AudShellMidi.at] was over; they played at once.
+  /// Timed messages of the editor that came behind their time and played at
+  /// the start of a block.
   final int late;
 
-  /// What arrived at the second input and found no room.
+  /// Messages of the second input that found no room on their way to the
+  /// editor.
   final int remoteLost;
 
   @override

@@ -50,6 +50,11 @@ struct ShellPreset {
 };
 
 // #############################################################################
+// The most MIDI outputs behind the first one: an output is the bus of a VST3
+// and the cable of an Audio Unit, which is a byte.
+constexpr uint32_t kMaxMidiPorts = 255;
+
+// #############################################################################
 // The configuration, the document and the presets.
 struct Settings {
   std::string name;
@@ -83,10 +88,10 @@ struct Settings {
   // The audio inputs of the plugin, 0 or 1; with one the document has an input
   // bus of two channels.
   uint32_t inputs = 0;
-  // The MIDI outputs behind "MIDI Out", 0 to kMaxMidiPorts, which the editor
-  // names (aud_plugin_ports.hpp).
+  // The MIDI outputs behind the first one, 0 to kMaxMidiPorts; they exist from
+  // the start of an instance, and an editor names them.
   uint32_t midiPorts = 0;
-  // The name of a second MIDI input, whose messages go to the editor and not into
+  // The name of a second MIDI input, whose messages reach the editor and not
   // the graph; empty for none.
   std::string remoteInput;
   // The graph document as JSON text.
@@ -134,8 +139,8 @@ struct ShellState {
   // The graph document as JSON text (aud_host_save); empty for that of the
   // bundle.
   std::string document;
-  // The names of the MIDI outputs as Ports::saved() gives them; empty while
-  // nobody named one.
+  // The names of the MIDI outputs behind the first one, as an editor gave
+  // them; empty while none differs from its default.
   std::vector<std::string> ports;
 };
 

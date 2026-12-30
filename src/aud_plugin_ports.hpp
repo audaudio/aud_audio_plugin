@@ -4,72 +4,78 @@
 // Use of this source code is governed by terms that can be
 // found in the LICENSE file in the root of this package.
 
-// The further MIDI outputs of an instance, behind "MIDI Out", and their names.
-//
-// An output is a number: 0 is "MIDI Out", 1 to count() are the further ones, in
-// every plugin format. The configuration sets how many there are, as a host
-// counts them once; only their names change while the plugin runs. The editor
-// names them, the state keeps the names.
+// The names of the MIDI outputs of an instance behind the first one: output 1
+// to output N, as the configuration counts them (Settings::midiPorts). An
+// editor names them, a state keeps them. A name is UTF-8, cut to what a host
+// takes, 127 code units of UTF-16, at a character; one that is empty or was
+// never set is "Port 12".
 
 #ifndef AUD_PLUGIN_PORTS_HPP
 #define AUD_PLUGIN_PORTS_HPP
 
+#include <cstddef>
 #include <cstdint>
+#include <mutex>
 #include <string>
 #include <vector>
 
 namespace aud_plugin {
 
 // #############################################################################
-// The most further outputs a plugin may have: an output fits a byte.
-constexpr uint32_t kMaxMidiPorts = 255;
-
-// #############################################################################
-// The longest name of an output, in code units of UTF-16.
-constexpr size_t kMaxPortName = 127;
-
-// #############################################################################
-// The names of the outputs of one instance in UTF-8; see above. One thread at a
-// time uses it.
+// The names of the outputs. Any thread; the calls are short.
 class Ports {
  public:
   // ...........................................................................
-  // Creates `count` outputs with their default names.
+  // The most code units of UTF-16 a name keeps.
+  static constexpr size_t kMaxUtf16 = 127;
+
+  // ...........................................................................
+  // `count` outputs with their default names.
   explicit Ports(uint32_t count = 0);
 
   // ...........................................................................
-  // The number of further outputs.
-  uint32_t count() const { return static_cast<uint32_t>(names_.size()); }
+  // The number of outputs.
+  uint32_t count() const { return count_; }
 
   // ...........................................................................
-  // The name of output `port`, from 1 to count().
+  // The name of `port`, from 1 to count(); empty beyond.
   std::string name(uint32_t port) const;
 
   // ...........................................................................
-  // What a list of names came to.
-  enum class Change { refused, none, renamed };
+  // All names, the first is output 1.
+  std::vector<std::string> names() const;
 
   // ...........................................................................
-  // Names all outputs, the first name is that of output 1. A list of another
-  // length is refused. A name is cut to kMaxPortName; an output with an empty
-  // one gets its default.
-  Change rename(const std::vector<std::string>& names);
+  // An editor names all outputs. False with `error` when the list has another
+  // length than count(); `changed` says whether a name differs now.
+  bool set(const std::vector<std::string>& names, bool* changed,
+           std::string* error);
 
   // ...........................................................................
-  // Names the outputs as a state has them, which another version of the plugin
-  // may have written: a shorter list leaves the rest with their defaults, of a
-  // longer one the rest is passed over. True when a name is another one.
+  // The names of a state, taken as far as they go; the others keep their
+  // default. True when a name differs now.
   bool restore(const std::vector<std::string>& names);
 
   // ...........................................................................
-  // The names for a state, empty for a default one; no names at all while every
-  // output has its default.
+  // The names for a state: empty while every name is its default, so an
+  // instance nobody named writes what it wrote before.
   std::vector<std::string> saved() const;
 
- private:
-  bool take(std::vector<std::string> names);
+  // ...........................................................................
+  // "Port 12".
+  static std::string defaultName(uint32_t port);
 
-  // Empty for a default name.
+  // ...........................................................................
+  // `name` cut to kMaxUtf16 code units of UTF-16 at a character; a byte that
+  // is no UTF-8 ends it there.
+  static std::string clip(const std::string& name);
+
+ private:
+  // Writes `names`, cut and defaulted; true when one differs from before.
+  bool apply(const std::vector<std::string>& names);
+
+  uint32_t count_ = 0;
+  mutable std::mutex mutex_;
   std::vector<std::string> names_;
 };
 

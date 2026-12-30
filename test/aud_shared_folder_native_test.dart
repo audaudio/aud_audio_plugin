@@ -30,8 +30,12 @@ void main() {
       expect(folder('windows', environment: const {}), isNull);
     });
 
-    test('is the container of the app group on Apple platforms', () {
+    test('is null on Apple platforms without an app group', () {
       expect(folder('macos', group: ''), isNull);
+      expect(folder('ios', group: ''), isNull);
+    });
+
+    test('is the container of the app group on Apple platforms', () {
       expect(
         folder('macos'),
         endsWith(

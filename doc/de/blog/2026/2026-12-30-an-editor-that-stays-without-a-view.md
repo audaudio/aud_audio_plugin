@@ -33,6 +33,18 @@ found in the LICENSE file in the root of this package.
 - Ein Host muss eine Instanz mit einem solchen Editor auch verarbeiten, während sie
   still ist (`Settings::playsSilently`)
 
+## MIDI, das nicht verloren gehen darf
+
+- Ein Editor, der ohne Ansicht spielt, spielt jederzeit, auch wenn ein Host nichts
+  mehr nimmt: `EditorMidi::take` behält eine Nachricht, die der Host nicht nahm, und
+  gibt sie mit dem nächsten Block weiter, in ihrer Reihenfolge. Das Ende einer
+  gehaltenen Note fällt nie weg
+- `Engine::publishRemote` gibt den zweiten MIDI-Eingang in ganzen Blöcken weiter, nach
+  der Zeit, denn ein Host übergibt die Controller eines Blocks getrennt von seinen
+  Noten. Der Control-Thread wacht einmal je Block auf
+- `test-native.js --tsan` führt die nativen Tests auf einem Mac unter ThreadSanitizer
+  aus
+
 ## Offene Punkte
 
 - Ein Editor, dessen Hello eine Version unter 6 nennt, antwortet nicht. Eine Shell,

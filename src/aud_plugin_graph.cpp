@@ -14,7 +14,6 @@
 #include <utility>
 #include <vector>
 
-#include "aud_clock.h"
 #include "aud_ump.h"
 
 #include "aud_plugin_bundle.hpp"
@@ -24,10 +23,6 @@ namespace aud_plugin {
 using aud::Json;
 
 namespace {
-
-// How often an editor and the log hear of lost MIDI at most.
-constexpr int64_t kCountsPeriodNs = 100'000'000;
-constexpr int64_t kCountsLogPeriodNs = 1'000'000'000;
 
 Json graphMessageOf(const char* kind) {
   Json message = Json::ofObject();
@@ -188,10 +183,8 @@ class RecordReader {
 }  // namespace
 
 // #############################################################################
-GraphSession::GraphSession(Engine& engine, Sender send, int64_t version,
-                           const EditorMidi* midi)
-    : engine_(engine), send_(std::move(send)), version_(version), midi_(midi) {
-  firstCounts_ = counts_ = countMidi();
+GraphSession::GraphSession(Engine& engine, Sender send)
+    : engine_(engine), send_(std::move(send)) {
   engine_.run([this] { engine_.addListener(this); });
 }
 
@@ -272,47 +265,54 @@ void GraphSession::transportSeen(const TransportState& state) {
 }
 
 // .............................................................................
-void GraphSession::remotePlayed(const std::vector<RemoteMessage>& messages) {
-  if (version_ >= kPortsProtocolVersion) send_(remoteMidiJson(messages));
+void GraphSession::watchMidi(const EditorMidi* midi) {
+  engine_.post([this, midi] {
+    midi_ = midi;
+    counted_ = midi_ != nullptr
+                   ? MidiCounts{midi_->refused(), midi_->late(), engine_.remoteLost()}
+                   : MidiCounts{};
+  });
 }
 
 // .............................................................................
-void GraphSession::looked() {
-  const MidiCounts now = countMidi();
-  if (now.refused == counts_.refused && now.late == counts_.late &&
-      now.remoteLost == counts_.remoteLost) {
-    return;
+void GraphSession::periodPassed(int64_t nowNs) {
+  constexpr int64_t kStatusPeriodNs = 100'000'000;
+  constexpr int64_t kLogPeriodNs = 1'000'000'000;
+  if (midi_ == nullptr || nowNs - countedNs_ < kStatusPeriodNs) return;
+  const MidiCounts counts{midi_->refused(), midi_->late(), engine_.remoteLost()};
+  if (counts == counted_) return;
+  countedNs_ = nowNs;
+  if (nowNs - loggedNs_ >= kLogPeriodNs) {
+    loggedNs_ = nowNs;
+    logInfo("The editor's MIDI since the start: " + std::to_string(counts.refused) +
+            " refused, " + std::to_string(counts.late) + " late; " +
+            std::to_string(counts.remoteLost) + " of the second input lost");
   }
-  const int64_t time = aud_clock_now_ns();
-  if (time - countsToldNs_ < kCountsPeriodNs) return;
-  countsToldNs_ = time;
-  counts_ = now;
-  const uint64_t refused = now.refused - firstCounts_.refused;
-  const uint64_t late = now.late - firstCounts_.late;
-  const uint64_t remoteLost = now.remoteLost - firstCounts_.remoteLost;
-  if (time - countsLoggedNs_ >= kCountsLogPeriodNs) {
-    countsLoggedNs_ = time;
-    logError("MIDI of the editor: " + std::to_string(refused) + " refused, " +
-             std::to_string(late) + " late; of the second input " +
-             std::to_string(remoteLost) + " lost");
-  }
-  if (version_ < kPortsProtocolVersion) return;
+  counted_ = counts;
   Json message = Json::ofObject();
   message.set("type", Json::ofString("midiStatus"));
-  message.set("refused", Json::ofNumber(static_cast<double>(refused)));
-  message.set("late", Json::ofNumber(static_cast<double>(late)));
-  message.set("remoteLost", Json::ofNumber(static_cast<double>(remoteLost)));
+  message.set("refused", Json::ofNumber(static_cast<double>(counts.refused)));
+  message.set("late", Json::ofNumber(static_cast<double>(counts.late)));
+  message.set("remoteLost", Json::ofNumber(static_cast<double>(counts.remoteLost)));
   send_(std::move(message));
 }
 
-GraphSession::MidiCounts GraphSession::countMidi() const {
-  MidiCounts counts;
-  if (midi_ != nullptr) {
-    counts.refused = midi_->refused();
-    counts.late = midi_->late();
+// .............................................................................
+void GraphSession::remoteMidi(const std::vector<RemoteEvent>& events) {
+  if (midi_ == nullptr) return;
+  Json list = Json::ofArray();
+  for (const RemoteEvent& event : events) {
+    Json bytes = Json::ofArray();
+    for (uint8_t i = 0; i < event.size && i < 3; ++i) bytes.push(Json::ofNumber(event.bytes[i]));
+    Json entry = Json::ofObject();
+    entry.set("bytes", std::move(bytes));
+    entry.set("at", Json::ofNumber(static_cast<double>(event.at)));
+    list.push(std::move(entry));
   }
-  counts.remoteLost = engine_.lostRemote();
-  return counts;
+  Json message = Json::ofObject();
+  message.set("type", Json::ofString("remoteMidi"));
+  message.set("events", std::move(list));
+  send_(std::move(message));
 }
 
 void GraphSession::handle(const Json& message) {

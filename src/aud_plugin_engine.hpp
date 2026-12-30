@@ -7,8 +7,9 @@
 // The engine of a plugin: a graph with the build's node packages and its
 // headless host (plugin-002) with the threads the host demands.
 //
-// - The realtime thread calls pushParam(), requestPreset(), render() and,
-//   rendering offline, waitForParams() and waitForPreset(), nothing else.
+// - The realtime thread calls pushParam(), pushRemote(), publishRemote(),
+//   requestPreset(), render() and, rendering offline, waitForParams() and
+//   waitForPreset(), nothing else.
 //   The caller keeps every call of it out of the destructor's way.
 // - One control thread per engine owns every [control] call of the graph
 //   and the host: loading the document, applying presets, parameters and
@@ -17,9 +18,7 @@
 //   to the control thread, which wakes on a semaphore the realtime thread
 //   posts. A change the graph's queue refuses waits on the control thread
 //   and is passed on again; its value counts as current. A preset a host
-//   asks for in a block travels the same way, newest request first. So does what
-//   arrives at the second MIDI input, which the control thread hands to the
-//   editors at once (aud_plugin_remote.hpp).
+//   asks for in a block travels the same way, newest request first.
 // - Other threads hand tasks to the control thread with run() and wait.
 // - The graph of the document can be edited while it plays, on the control
 //   thread (editGraph). The parameters the host sees stay what they are: a
@@ -151,14 +150,13 @@ class EngineListener {
   virtual void transportSeen(const TransportState& state) = 0;
 
   // ...........................................................................
-  // MIDI arrived at the second input since the last call; told at once.
-  virtual void remotePlayed(const std::vector<RemoteMessage>& messages) {
-    (void)messages;
-  }
+  // Every look at the notifications, at the monotonic time `nowNs`.
+  virtual void periodPassed(int64_t nowNs) { (void)nowNs; }
 
   // ...........................................................................
-  // Time passed: every look at the notifications, some thirty times a second.
-  virtual void looked() {}
+  // What arrived at the second MIDI input in whole blocks, as soon as the
+  // control thread wakes for it, by time.
+  virtual void remoteMidi(const std::vector<RemoteEvent>& events) { (void)events; }
 };
 
 // #############################################################################
@@ -269,17 +267,16 @@ class Engine {
   void pushParam(uint32_t id, float plain);
 
   // ...........................................................................
-  // [realtime] Hands `event`, a MIDI event of the next block that arrived at the
-  // second input, to the control thread; the graph does not get it.
-  // publishRemote(), behind the last event of the block and before render(), lets
-  // the control thread tell the listeners.
-  void pushRemote(const AudEvent& event) AUD_PLUGIN_NONBLOCKING;
+  // [realtime] Hands a message of the second MIDI input to the control thread;
+  // it never reaches the graph. A full ring counts it (remoteLost).
+  // publishRemote(), behind the last message of a block and before render(),
+  // wakes the control thread, which passes them on to the listeners at once.
+  void pushRemote(const RemoteEvent& event) AUD_PLUGIN_NONBLOCKING;
   void publishRemote() AUD_PLUGIN_NONBLOCKING;
 
   // ...........................................................................
-  // [any thread] The events of the second input that found no room since the
-  // start.
-  uint64_t lostRemote() const { return remote_.lost(); }
+  // [any thread] The messages of the second input that found no room.
+  uint64_t remoteLost() const { return remote_.lost(); }
 
   // ...........................................................................
   // [realtime] Renders one block into planar output channels.
@@ -409,7 +406,7 @@ class Engine {
   bool loadOnControl(const std::string& document, std::string* error);
   void collectParams();
   void drainParams();
-  void drainRemote();
+  void takeRemote();
   void applyRequestedPreset();
   void dropRequestedPreset();
   bool restoreOnControl(const std::string& document, std::string* error);
@@ -450,6 +447,8 @@ class Engine {
   // Realtime to control.
   AudSpscQueue<ParamChange> changes_;
   RemoteMidi remote_;
+  // What takeRemote() hands on, kept for the next time (control thread only).
+  std::vector<RemoteEvent> remoteEvents_;
   Semaphore wake_;
   std::atomic<uint64_t> droppedParams_{0};
   // The changes pushed, and those the control thread took from the ring

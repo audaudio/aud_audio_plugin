@@ -11,10 +11,10 @@
     "Engine over the headless host: control thread, lock-free parameter ring, presets, offline waits, latency and tail (plugin-002)",
     "plugin.json, document, presets and state as JSON; content locations; system log; macOS, iOS and Windows",
     "Graph edits of an editor while the instance plays: message graph (GraphSession), adoption, node messages, the edited document in the state (schema 2), temporary nodes that end with the session and are in no state, memory reserve on iOS",
-    "Named MIDI outputs an editor plays one by one (Ports, midiPorts), a second MIDI input that reaches the editor (RemoteMidi, remoteInput), room and counts of timed messages",
     "Editor MIDI with a sample position or for the host only, transport for editors, audio input, the folder shared: of app and plugins (AudSharedFolder)",
     "Node build of the core, the graph and the node packages from a package config: recipes, cached objects, generated registration (build-001)",
-    "Dart end of the shell protocol, version 6: AudShellMessage, AudShellGraph.link for an AudRemoteGraph, AudShellTransport, AudShellPortNames, AudShellRemoteMidi, AudShellMidiStatus, an editor that stays without a view (editorLifetime, AudShellHidden), and the framing AudShellCodec"
+    "Dart end of the shell protocol, version 6: AudShellMessage, AudShellGraph.link for an AudRemoteGraph, AudShellTransport, MIDI ports (AudShellPortNames, AudShellMidi.port, AudShellRemoteMidi, AudShellMidiStatus), an editor that stays without a view (editorLifetime, AudShellHidden), and the framing AudShellCodec",
+    "MIDI ports of an instance: midiPorts and remoteInput in plugin.json, names of the outputs (Ports) in the state, editor MIDI per output with counts (EditorMidi, midiStatus), the second input through a ring to the editor (RemoteMidi, Engine::pushRemote, remoteMidi)"
   ],
   "interfaces": {
     "uses": {

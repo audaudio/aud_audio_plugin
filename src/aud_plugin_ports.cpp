@@ -7,70 +7,107 @@
 #include "aud_plugin_ports.hpp"
 
 #include <algorithm>
-#include <utility>
 
 namespace aud_plugin {
 
 namespace {
 
-std::string defaultName(size_t port) { return "Port " + std::to_string(port); }
-
-// `name` cut to kMaxPortName code units of UTF-16, between two characters.
-std::string cut(const std::string& name) {
-  size_t units = 0;
-  size_t at = 0;
-  while (at < name.size()) {
-    const auto lead = static_cast<unsigned char>(name[at]);
-    // A byte that starts nothing counts as a character of its own.
-    const size_t length = lead >= 0xF0 ? 4 : lead >= 0xE0 ? 3 : lead >= 0xC0 ? 2 : 1;
-    units += length == 4 ? 2 : 1;
-    if (units > kMaxPortName) break;
-    at += length;
-  }
-  return name.substr(0, std::min(at, name.size()));
+// The length of the UTF-8 sequence that starts with `lead`, 0 for no lead
+// byte.
+size_t sequenceLength(unsigned char lead) {
+  if (lead < 0x80) return 1;
+  if ((lead & 0xE0) == 0xC0) return 2;
+  if ((lead & 0xF0) == 0xE0) return 3;
+  if ((lead & 0xF8) == 0xF0) return 4;
+  return 0;
 }
 
 }  // namespace
 
 // #############################################################################
-Ports::Ports(uint32_t count) : names_(std::min(count, kMaxMidiPorts)) {}
-
-// .............................................................................
-std::string Ports::name(uint32_t port) const {
-  if (port == 0 || port > names_.size()) return {};
-  const std::string& name = names_[port - 1];
-  return name.empty() ? defaultName(port) : name;
-}
-
-// .............................................................................
-Ports::Change Ports::rename(const std::vector<std::string>& names) {
-  if (names.size() != names_.size()) return Change::refused;
-  return take(names) ? Change::renamed : Change::none;
-}
-
-// .............................................................................
-bool Ports::restore(const std::vector<std::string>& names) {
-  std::vector<std::string> fitting = names;
-  fitting.resize(names_.size());
-  return take(std::move(fitting));
-}
-
-// .............................................................................
-std::vector<std::string> Ports::saved() const {
-  const bool isDefault =
-      std::all_of(names_.begin(), names_.end(),
-                  [](const std::string& name) { return name.empty(); });
-  return isDefault ? std::vector<std::string>() : names_;
-}
-
-bool Ports::take(std::vector<std::string> names) {
-  for (size_t i = 0; i < names.size(); ++i) {
-    names[i] = cut(names[i]);
-    if (names[i] == defaultName(i + 1)) names[i].clear();
+Ports::Ports(uint32_t count) : count_(count) {
+  names_.reserve(count);
+  for (uint32_t port = 1; port <= count; ++port) {
+    names_.push_back(defaultName(port));
   }
-  if (names == names_) return false;
-  names_ = std::move(names);
+}
+
+std::string Ports::name(uint32_t port) const {
+  std::lock_guard<std::mutex> lock(mutex_);
+  return port >= 1 && port <= count_ ? names_[port - 1] : std::string();
+}
+
+std::vector<std::string> Ports::names() const {
+  std::lock_guard<std::mutex> lock(mutex_);
+  return names_;
+}
+
+bool Ports::set(const std::vector<std::string>& names, bool* changed,
+                std::string* error) {
+  if (names.size() != count_) {
+    if (error != nullptr) {
+      *error = "portNames has " + std::to_string(names.size()) +
+               " names for " + std::to_string(count_) + " outputs";
+    }
+    if (changed != nullptr) *changed = false;
+    return false;
+  }
+  const bool differs = apply(names);
+  if (changed != nullptr) *changed = differs;
   return true;
+}
+
+bool Ports::restore(const std::vector<std::string>& names) {
+  std::vector<std::string> all(names.begin(),
+                               names.begin() + std::min<size_t>(names.size(), count_));
+  all.resize(count_);
+  return apply(all);
+}
+
+std::vector<std::string> Ports::saved() const {
+  std::lock_guard<std::mutex> lock(mutex_);
+  for (uint32_t port = 1; port <= count_; ++port) {
+    if (names_[port - 1] != defaultName(port)) return names_;
+  }
+  return {};
+}
+
+std::string Ports::defaultName(uint32_t port) {
+  return "Port " + std::to_string(port);
+}
+
+std::string Ports::clip(const std::string& name) {
+  size_t units = 0;
+  size_t at = 0;
+  while (at < name.size()) {
+    const size_t length = sequenceLength(static_cast<unsigned char>(name[at]));
+    if (length == 0 || at + length > name.size()) break;
+    bool valid = true;
+    for (size_t i = 1; i < length; ++i) {
+      if ((static_cast<unsigned char>(name[at + i]) & 0xC0) != 0x80) valid = false;
+    }
+    if (!valid) break;
+    // A character beyond the basic plane is a pair of UTF-16.
+    const size_t needs = length == 4 ? 2 : 1;
+    if (units + needs > kMaxUtf16) break;
+    units += needs;
+    at += length;
+  }
+  return name.substr(0, at);
+}
+
+bool Ports::apply(const std::vector<std::string>& names) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  bool differs = false;
+  for (uint32_t port = 1; port <= count_; ++port) {
+    std::string name = clip(names[port - 1]);
+    if (name.empty()) name = defaultName(port);
+    if (name != names_[port - 1]) {
+      names_[port - 1] = std::move(name);
+      differs = true;
+    }
+  }
+  return differs;
 }
 
 }  // namespace aud_plugin

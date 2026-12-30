@@ -47,6 +47,8 @@ typedef _Send1 = Pointer<Void> Function(
 // it:
 // [[NSFileManager defaultManager]
 //     containerURLForSecurityApplicationGroupIdentifier:appGroup].path
+// It runs on a Mac only, where its test runs; elsewhere no test can reach it.
+// coverage:ignore-start
 String? _container(String appGroup) {
   final library = DynamicLibrary.open(
     '/System/Library/Frameworks/Foundation.framework/Foundation',
@@ -91,3 +93,4 @@ String? _container(String appGroup) {
     }
   });
 }
+// coverage:ignore-end

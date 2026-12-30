@@ -31,6 +31,16 @@ found in the LICENSE file in the root of this package.
 - A host has to process an instance with such an editor also while it is silent
   (`Settings::playsSilently`)
 
+## MIDI that must not get lost
+
+- An editor that plays without a view plays at any time, also when a host takes no
+  more: `EditorMidi::take` keeps a message the host refused and hands it over with the
+  next block, in its order. The end of a held note is never dropped
+- `Engine::publishRemote` hands the second MIDI input over in whole blocks, by time,
+  as a host gives the controllers of a block apart from its notes. The control thread
+  wakes once a block
+- `test-native.js --tsan` runs the native tests under ThreadSanitizer on a Mac
+
 ## Open Points
 
 - An editor whose hello names a version below 6 does not answer. A shell whose host
