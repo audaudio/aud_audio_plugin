@@ -296,6 +296,57 @@ void GraphSession::transportSeen(const TransportState& state) {
   send_(std::move(message));
 }
 
+// .............................................................................
+void GraphSession::watchMidi(const EditorMidi* midi) {
+  engine_.post([this, midi] {
+    midi_ = midi;
+    counted_ = midi_ != nullptr
+                   ? MidiCounts{midi_->refused(), midi_->late(), engine_.remoteLost()}
+                   : MidiCounts{};
+  });
+}
+
+// .............................................................................
+void GraphSession::periodPassed(int64_t nowNs) {
+  constexpr int64_t kStatusPeriodNs = 100'000'000;
+  constexpr int64_t kLogPeriodNs = 1'000'000'000;
+  if (midi_ == nullptr || nowNs - countedNs_ < kStatusPeriodNs) return;
+  const MidiCounts counts{midi_->refused(), midi_->late(), engine_.remoteLost()};
+  if (counts == counted_) return;
+  countedNs_ = nowNs;
+  if (nowNs - loggedNs_ >= kLogPeriodNs) {
+    loggedNs_ = nowNs;
+    logInfo("The editor's MIDI since the start: " + std::to_string(counts.refused) +
+            " refused, " + std::to_string(counts.late) + " late; " +
+            std::to_string(counts.remoteLost) + " of the second input lost");
+  }
+  counted_ = counts;
+  Json message = Json::ofObject();
+  message.set("type", Json::ofString("midiStatus"));
+  message.set("refused", Json::ofNumber(static_cast<double>(counts.refused)));
+  message.set("late", Json::ofNumber(static_cast<double>(counts.late)));
+  message.set("remoteLost", Json::ofNumber(static_cast<double>(counts.remoteLost)));
+  send_(std::move(message));
+}
+
+// .............................................................................
+void GraphSession::remoteMidi(const std::vector<RemoteEvent>& events) {
+  if (midi_ == nullptr) return;
+  Json list = Json::ofArray();
+  for (const RemoteEvent& event : events) {
+    Json bytes = Json::ofArray();
+    for (uint8_t i = 0; i < event.size && i < 3; ++i) bytes.push(Json::ofNumber(event.bytes[i]));
+    Json entry = Json::ofObject();
+    entry.set("bytes", std::move(bytes));
+    entry.set("at", Json::ofNumber(static_cast<double>(event.at)));
+    list.push(std::move(entry));
+  }
+  Json message = Json::ofObject();
+  message.set("type", Json::ofString("remoteMidi"));
+  message.set("events", std::move(list));
+  send_(std::move(message));
+}
+
 void GraphSession::handle(const Json& message) {
   const Json* kind = message.find("kind");
   if (kind == nullptr || !kind->isString() || engine_.host() == nullptr) return;

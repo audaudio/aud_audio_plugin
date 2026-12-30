@@ -7,7 +7,8 @@
 // The engine of a plugin: a graph with the build's node packages and its
 // headless host (plugin-002) with the threads the host demands.
 //
-// - The realtime thread calls pushParam(), requestPreset(), render() and,
+// - The realtime thread calls pushParam(), pushRemote(), requestPreset(),
+//   render() and,
 //   rendering offline, waitForParams() and waitForPreset(), nothing else.
 //   The caller keeps every call of it out of the destructor's way.
 // - One control thread per engine owns every [control] call of the graph
@@ -45,6 +46,7 @@
 #include "aud_spsc_queue.hpp"
 
 #include "aud_plugin_config.hpp"
+#include "aud_plugin_remote.hpp"
 #include "aud_plugin_settings.hpp"
 #include "aud_plugin_sync.hpp"
 #include "aud_plugin_transport.hpp"
@@ -146,6 +148,15 @@ class EngineListener {
   // ...........................................................................
   // The transport of the last block, with every look at the notifications.
   virtual void transportSeen(const TransportState& state) = 0;
+
+  // ...........................................................................
+  // Every look at the notifications, at the monotonic time `nowNs`.
+  virtual void periodPassed(int64_t nowNs) { (void)nowNs; }
+
+  // ...........................................................................
+  // What arrived at the second MIDI input, as soon as the control thread wakes
+  // for it, oldest first.
+  virtual void remoteMidi(const std::vector<RemoteEvent>& events) { (void)events; }
 };
 
 // #############################################################################
@@ -254,6 +265,16 @@ class Engine {
   // ...........................................................................
   // [realtime] Hands a parameter change to the control thread.
   void pushParam(uint32_t id, float plain);
+
+  // ...........................................................................
+  // [realtime] Hands a message of the second MIDI input to the control thread,
+  // which wakes and passes it on to the listeners at once; it never reaches
+  // the graph. A full ring counts it (remoteLost).
+  void pushRemote(const RemoteEvent& event) AUD_PLUGIN_NONBLOCKING;
+
+  // ...........................................................................
+  // [any thread] The messages of the second input that found no room.
+  uint64_t remoteLost() const { return remote_.lost(); }
 
   // ...........................................................................
   // [realtime] Renders one block into planar output channels.
@@ -383,6 +404,7 @@ class Engine {
   bool loadOnControl(const std::string& document, std::string* error);
   void collectParams();
   void drainParams();
+  void takeRemote();
   void applyRequestedPreset();
   void dropRequestedPreset();
   bool restoreOnControl(const std::string& document, std::string* error);
@@ -422,6 +444,9 @@ class Engine {
 
   // Realtime to control.
   AudSpscQueue<ParamChange> changes_;
+  RemoteMidi remote_;
+  // What takeRemote() hands on, kept for the next time (control thread only).
+  std::vector<RemoteEvent> remoteEvents_;
   Semaphore wake_;
   std::atomic<uint64_t> droppedParams_{0};
   // The changes pushed, and those the control thread took from the ring

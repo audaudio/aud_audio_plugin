@@ -83,6 +83,11 @@ final graph = await AudRemoteGraph.open(AudShellGraph.link(messages, send));
   not count as changed for it, and it goes with the connection of the editor, also
   when the window closes without a word to it
 - `AudShellSettings` takes 4 MB; plugins before version 4 keep 256 KB
+- From version 5 an instance may have further MIDI outputs (`midiPorts` of
+  `plugin.json`), which `AudShellPortNames` names and `AudShellMidi.port`
+  plays at, and a second MIDI input (`remoteInput`), whose messages reach the
+  editor as `AudShellRemoteMidi` and never the graph; `AudShellMidiStatus`
+  tells what was refused, late or lost
 - `AudSharedFolder.path` gives an app the folder its plugins find at
   `shared:<path>`
 
