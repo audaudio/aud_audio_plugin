@@ -13,7 +13,8 @@
     "Graph edits of an editor while the instance plays: message graph (GraphSession), adoption, node messages, the edited document in the state (schema 2), temporary nodes that end with the session and are in no state, memory reserve on iOS",
     "Editor MIDI with a sample position or for the host only, transport for editors, audio input, the folder shared: of app and plugins (AudSharedFolder)",
     "Node build of the core, the graph and the node packages from a package config: recipes, cached objects, generated registration (build-001)",
-    "Dart end of the shell protocol, version 4: AudShellMessage, AudShellGraph.link for an AudRemoteGraph, AudShellTransport, and the framing AudShellCodec"
+    "Dart end of the shell protocol, version 5: AudShellMessage, AudShellGraph.link for an AudRemoteGraph, AudShellTransport, MIDI ports (AudShellPortNames, AudShellMidi.port, AudShellRemoteMidi, AudShellMidiStatus), and the framing AudShellCodec",
+    "MIDI ports of an instance: midiPorts and remoteInput in plugin.json, names of the outputs (Ports) in the state, editor MIDI per output with counts (EditorMidi, midiStatus), the second input through a ring to the editor (RemoteMidi, Engine::pushRemote, remoteMidi)"
   ],
   "interfaces": {
     "uses": {

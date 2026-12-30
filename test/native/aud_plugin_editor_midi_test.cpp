@@ -9,7 +9,9 @@
 
 #include "aud_plugin_editor_midi.hpp"
 
+#include <algorithm>
 #include <atomic>
+#include <random>
 #include <string>
 #include <thread>
 #include <vector>
@@ -31,17 +33,19 @@ using Bytes = std::vector<uint8_t>;
 // with an h for the host only.
 struct Player {
   bool play(const Bytes& bytes, std::optional<int64_t> at = std::nullopt,
-            bool hostOnly = false) {
-    return midi.play(bytes, at, hostOnly, position, kRate);
+            bool hostOnly = false, uint32_t port = 0) {
+    return midi.play(bytes, at, hostOnly, position, kRate, port);
   }
 
   std::vector<std::string> block(uint32_t frames) {
     std::vector<std::string> heard;
     midi.take(position, frames, [&](const EditorMidiMessage& m, uint32_t offset) {
       char text[32];
-      std::snprintf(text, sizeof(text), "%lld:%02x %d%s",
+      char port[8] = "";
+      if (m.port > 0) std::snprintf(port, sizeof(port), " p%u", m.port);
+      std::snprintf(text, sizeof(text), "%lld:%02x %d%s%s",
                     static_cast<long long>(position + offset), m.status, m.data1,
-                    m.hostOnly ? "h" : "");
+                    m.hostOnly ? "h" : "", port);
       heard.push_back(text);
     });
     position += frames;
@@ -211,6 +215,134 @@ int main() {
         p.midi.release();
         p.block(64);
       }
+    });
+  });
+
+  group("ports", [] {
+    test("send a message to one output only", [] {
+      Player p;
+      p.midi.prepare(3);
+      expectEqual(p.play({0x90, 60, 100}, 10, false, 2), true);
+      expectEqual(p.play({0x91, 61, 100}, std::nullopt, false, 3), true);
+      expectEqual(p.block(64), Heard({"0:91 61h p3", "10:90 60h p2"}));
+    });
+    test("refuse an output the instance does not have", [] {
+      Player p;
+      p.midi.prepare(3);
+      expectEqual(p.play({0x90, 60, 100, 0x90, 61, 100}, std::nullopt, false, 4), false);
+      expectEqual(p.midi.refused(), uint64_t{2});
+      expectEqual(p.block(64), Heard());
+      Player none;
+      expectEqual(none.play({0x90, 60, 100}, std::nullopt, false, 1), false);
+    });
+    test("make room by the number of outputs", [] {
+      EditorMidi midi;
+      expectEqual(midi.capacity(), uint32_t{1024});
+      midi.prepare(1);
+      expectEqual(midi.capacity(), uint32_t{1024});
+      midi.prepare(64);
+      expectEqual(midi.capacity(), uint32_t{16384});
+      expectEqual(midi.outputs(), uint32_t{64});
+      midi.prepare(0);
+      expectEqual(midi.capacity(), uint32_t{1024});
+    });
+    test("with 64 outputs take 8,192 notes and the end of each", [] {
+      Player p;
+      p.midi.prepare(64);
+      for (uint32_t i = 0; i < 8192; ++i) {
+        expectEqual(p.play({0x90, 60, 100}, 1000 + i, false, 1 + i % 64), true);
+      }
+      expectEqual(p.play({0x90, 60, 100}, 900, false, 1), false);
+      for (uint32_t i = 0; i < 8192; ++i) {
+        expectEqual(p.play({0x80, 60, 0}, 20000 + i, false, 1 + i % 64), true);
+      }
+      expectEqual(p.play({0x80, 60, 0}, 30000, false, 1), false);
+      expectEqual(p.midi.refused(), uint64_t{2});
+      expectEqual(p.until(40000, 1000).size(), size_t{16384});
+    });
+    test("end the held notes where they sound when the editor goes", [] {
+      Player p;
+      p.midi.prepare(64);
+      p.play({0x90, 60, 100});
+      p.play({0x90, 61, 100}, std::nullopt, true);
+      p.play({0x93, 62, 100}, std::nullopt, false, 1);
+      p.play({0x9F, 127, 100, 0xB0, 64, 127}, std::nullopt, false, 64);
+      p.play({0x90, 0, 100, 0x80, 0, 0}, std::nullopt, false, 17);
+      p.block(64);
+      p.midi.release();
+      expectEqual(p.block(64), Heard({"64:80 60", "64:80 61h", "64:83 62h p1",
+                                      "64:8f 127h p64", "64:b0 64h p64"}));
+      expectEqual(p.block(64), Heard());
+    });
+    test("leave the held notes of another output alone on all notes off", [] {
+      Player p;
+      p.midi.prepare(2);
+      p.play({0x90, 60, 100}, std::nullopt, false, 1);
+      p.play({0x90, 60, 100, 0xB0, 123, 0}, std::nullopt, false, 2);
+      p.block(64);
+      p.midi.release();
+      expectEqual(p.block(64), Heard({"64:80 60h p1"}));
+    });
+    test("are taken over by the next editor", [] {
+      Player p;
+      p.midi.prepare(2);
+      p.play({0x90, 60, 100}, std::nullopt, false, 2);
+      p.block(64);
+      p.midi.release();
+      p.play({0x90, 62, 100}, std::nullopt, false, 2);
+      expectEqual(p.block(64), Heard({"64:80 60h p2", "64:90 62h p2"}));
+      p.midi.release();
+      expectEqual(p.block(64), Heard({"128:80 62h p2"}));
+    });
+  });
+
+  group("the heap", [] {
+    test("hands a random row on in the order of a sorted list", [] {
+      std::mt19937 random(38);
+      for (const uint32_t frames : {64u, 1000u}) {
+        Player p;
+        p.midi.prepare(64);
+        struct Played { int64_t at; uint32_t index; };
+        std::vector<Played> row;
+        for (uint32_t i = 0; i < 4000; ++i) {
+          const int64_t at = 100 + static_cast<int64_t>(random() % 2000);
+          const uint8_t key = static_cast<uint8_t>(i % 128);
+          const uint8_t channel = static_cast<uint8_t>(i / 128 % 16);
+          expectEqual(p.play({static_cast<uint8_t>(0xA0 | channel), key, 1}, at, false,
+                             1 + i % 4),
+                      true);
+          row.push_back({at, i});
+        }
+        std::stable_sort(row.begin(), row.end(),
+                         [](const Played& a, const Played& b) { return a.at < b.at; });
+        Heard expected;
+        for (const Played& played : row) {
+          char text[32];
+          std::snprintf(text, sizeof(text), "%lld:%02x %u%s p%u",
+                        static_cast<long long>(played.at), 0xA0 | (played.index / 128 % 16),
+                        played.index % 128, "h", 1 + played.index % 4);
+          expected.push_back(text);
+        }
+        expectEqual(p.until(3000, frames), expected);
+      }
+    });
+  });
+
+  group("counts", [] {
+    test("tell what came behind its time", [] {
+      Player p;
+      p.block(1000);
+      p.play({0x90, 60, 100}, 500);
+      p.play({0x90, 61, 100}, 1500);
+      p.play({0x90, 62, 100});
+      p.block(1000);
+      expectEqual(p.midi.late(), uint64_t{1});
+      expectEqual(p.midi.refused(), uint64_t{0});
+    });
+    test("tell what was refused for its time", [] {
+      Player p;
+      expectEqual(p.play({0x90, 60, 100, 0x80, 60, 0}, 20 * 48000), false);
+      expectEqual(p.midi.refused(), uint64_t{2});
     });
   });
 

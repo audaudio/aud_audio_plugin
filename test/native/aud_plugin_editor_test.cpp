@@ -201,14 +201,24 @@ int main() {
 
   group("the recorder of an editor", [] {
     // A take that runs into a folder of its own.
+    // The folder is removed after the instance has ended and let go of the
+    // file: Windows removes no file that is open.
+    struct Folder {
+      Folder() : path(std::filesystem::temp_directory_path() / "aud_plugin_take") {
+        std::filesystem::remove_all(path);
+        std::filesystem::create_directories(path);
+      }
+      ~Folder() {
+        std::error_code error;
+        std::filesystem::remove_all(path, error);
+      }
+      std::filesystem::path path;
+    };
+
     struct Take {
-      Take() : folder(std::filesystem::temp_directory_path() / "aud_plugin_take") {
-        std::filesystem::remove_all(folder);
-        std::filesystem::create_directories(folder);
-        file = folder / "take.flac";
+      Take() : folder(cleanup.path), file(folder / "take.flac") {
         instance.send(R"({"kind": "open"})");
       }
-      ~Take() { std::filesystem::remove_all(folder); }
 
       // Five minutes, if nobody stops it.
       void start() {
@@ -255,6 +265,7 @@ int main() {
         return count;
       }
 
+      Folder cleanup;
       std::filesystem::path folder;
       std::filesystem::path file;
       Instance instance;
