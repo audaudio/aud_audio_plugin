@@ -33,7 +33,8 @@
 // version meets no message it does not know.
 //
 // The session also sends an editor of version 4 the message `transport`
-// (AudShellTransport) while a view of it is open.
+// (AudShellTransport) while a view of it is open, and one of version 5 the
+// message `midiStatus` (AudShellMidiStatus) when a count of its MIDI changed.
 
 #ifndef AUD_PLUGIN_GRAPH_HPP
 #define AUD_PLUGIN_GRAPH_HPP
@@ -47,6 +48,7 @@
 #include "aud_audio_graph.h"
 #include "aud_json.hpp"
 
+#include "aud_plugin_editor_midi.hpp"
 #include "aud_plugin_engine.hpp"
 
 namespace aud_plugin {
@@ -56,6 +58,10 @@ namespace aud_plugin {
 // whose hello names an older one gets none.
 constexpr int64_t kGraphProtocolVersion = 4;
 
+// #############################################################################
+// The first version with the MIDI ports of an instance: `midiStatus`,
+// `remoteMidi`, AudShellMidi.port and AudShellPortNames.
+constexpr int64_t kPortsProtocolVersion = 5;
 // #############################################################################
 // The conversation of one editor with the graph of one engine; see above.
 class GraphSession : public EngineListener {
@@ -91,12 +97,19 @@ class GraphSession : public EngineListener {
   void setHearsTransport(bool hears);
 
   // ...........................................................................
+  // [non-realtime] The MIDI of the editor, whose counts the session sends as
+  // `midiStatus`, ten times a second at most, when one changed; null for an
+  // editor whose hello names a version below 5. `midi` outlives the session.
+  void watchMidi(const EditorMidi* midi);
+
+  // ...........................................................................
   // [control thread] What the engine tells.
   bool awaitsAdoption() const override;
   void graphAdopted(uint32_t revision) override;
   void graphMessage(const AudGraphMessage& message) override;
   void graphChanged() override;
   void transportSeen(const TransportState& state) override;
+  void periodPassed(int64_t nowNs) override;
 
  private:
   void handle(const aud::Json& message);
@@ -123,6 +136,19 @@ class GraphSession : public EngineListener {
   // The temporary nodes the editor created, by their handles, which no other
   // node ever gets.
   std::set<int32_t> temporary_;
+  // The MIDI whose counts the editor hears, the counts it heard last, when,
+  // and when the log heard of them.
+  struct MidiCounts {
+    uint64_t refused = 0;
+    uint64_t late = 0;
+    bool operator==(const MidiCounts& other) const {
+      return refused == other.refused && late == other.late;
+    }
+  };
+  const EditorMidi* midi_ = nullptr;
+  MidiCounts counted_;
+  int64_t countedNs_ = 0;
+  int64_t loggedNs_ = 0;
 };
 
 }  // namespace aud_plugin

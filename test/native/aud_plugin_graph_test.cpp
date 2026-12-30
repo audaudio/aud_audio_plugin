@@ -1050,6 +1050,46 @@ int main() {
     });
   });
 
+  group("midiStatus", [] {
+    test("tells an editor that watches the counts when one changed", [] {
+      Opened opened;
+      Editor editor(opened.engine);
+      Editor deaf(opened.engine);
+      EditorMidi midi;
+      editor.session.watchMidi(&midi);
+      const auto status = [&]() -> Json {
+        for (int i = 0; i < 200; ++i) {
+          opened.render(1);
+          {
+            std::lock_guard<std::mutex> lock(editor.mutex);
+            for (auto it = editor.heard.begin(); it != editor.heard.end(); ++it) {
+              if (textOf(*it, "type") != "midiStatus") continue;
+              const Json found = *it;
+              editor.heard.erase(it);
+              return found;
+            }
+          }
+          std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        return Json::ofObject();
+      };
+      // Nothing changed, nothing is said.
+      expectEqual(status().find("type") == nullptr, true);
+      expectEqual(midi.play({0x90, 60, 100}, 48000 * 60, false, 0, 48000), false);
+      const Json first = status();
+      expectEqual(numberOf(first, "refused"), 1.0);
+      expectEqual(numberOf(first, "late"), 0.0);
+      expectEqual(numberOf(first, "remoteLost"), 0.0);
+      midi.play({0x90, 60, 100}, 48000 * 60, false, 0, 48000);
+      midi.play({0x90, 60, 100}, 48000 * 60, false, 0, 48000);
+      expectEqual(numberOf(status(), "refused"), 3.0);
+      editor.session.watchMidi(nullptr);
+      midi.play({0x90, 60, 100}, 48000 * 60, false, 0, 48000);
+      expectEqual(status().find("type") == nullptr, true);
+      expectEqual(deaf.count(), size_t(0));
+    });
+  });
+
   group("messages", [] {
     test("go to a node and come back from it", [] {
       Opened opened;

@@ -91,6 +91,8 @@ const tests = [
       ...bundleSources,
       source('aud_plugin_engine.cpp'),
       source('aud_plugin_graph.cpp'),
+      source('aud_plugin_editor_midi.cpp'),
+      source('aud_plugin_midi.cpp'),
       source('aud_plugin_settings.cpp'),
       source('aud_plugin_sync.cpp'),
       source('aud_plugin_transport.cpp'),

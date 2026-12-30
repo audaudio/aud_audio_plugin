@@ -5,10 +5,11 @@
 ### Changed
 
 - Give an instance MIDI ports in its configuration
+- Send editor MIDI to one output and count what is lost
 
-Read midiPorts and remoteInput from plugin.json
-Keep the names of the outputs (Ports) in the state
-Add shell protocol version 5 with port names, port, remote MIDI and status
+EditorMidi: a port per message, room by the outputs, a heap
+Held notes per output end when the editor goes
+Count refused and late messages; the session sends midiStatus
 
 ### Removed
 

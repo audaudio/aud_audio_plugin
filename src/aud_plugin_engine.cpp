@@ -871,6 +871,7 @@ void Engine::loop() {
       lastNotificationsNs_ = now;
       takeNotifications();
       takeMessages();
+      for (EngineListener* listener : listeners_) listener->periodPassed(now);
       TransportState transport;
       if (!listeners_.empty() && transport_.read(&transport)) {
         for (EngineListener* listener : listeners_) {

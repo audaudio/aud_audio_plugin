@@ -146,6 +146,10 @@ class EngineListener {
   // ...........................................................................
   // The transport of the last block, with every look at the notifications.
   virtual void transportSeen(const TransportState& state) = 0;
+
+  // ...........................................................................
+  // Every look at the notifications, at the monotonic time `nowNs`.
+  virtual void periodPassed(int64_t nowNs) { (void)nowNs; }
 };
 
 // #############################################################################
