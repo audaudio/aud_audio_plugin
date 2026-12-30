@@ -8,6 +8,12 @@
 - Reach an editor that stays and lose no end of a note
 - Play what is late before what plays at once
 
+## 1.4.1 - 2026-12-30
+
+### Changed
+
+- Use placeholder names in the docs and tests
+
 ## 1.4.0 - 2026-12-30
 
 ### Changed
