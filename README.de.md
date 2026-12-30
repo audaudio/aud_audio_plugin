@@ -62,7 +62,7 @@ Es gibt aus:
 
 ```text
 70
-[AudShellHello({type: hello, instance: 0, token: abc, pid: 4711, version: 5})]
+[AudShellHello({type: hello, instance: 0, token: abc, pid: 4711, version: 6})]
 ```
 
 Ein Editor ändert den Graphen seiner Plugin-Instanz mit den Aufrufen, die eine App
@@ -83,6 +83,8 @@ final graph = await AudRemoteGraph.open(AudShellGraph.link(messages, send));
 - `AudShellRemoteMidi` bringt, was an einem zweiten MIDI-Eingang des Plugins
   ankam, jede Nachricht mit ihrer Sample-Position; der Graph bekommt nichts davon
 - `AudShellMidiStatus` zählt das MIDI, das keinen Platz fand oder zu spät kam
+- Mit `"editorLifetime": "instance"` in `plugin.json` bleibt der Editor ohne Ansicht
+  (`editorStays` der Begrüßung); er beantwortet `AudShellHide` mit `AudShellHidden`
 - `graph.sendMidi` spielt einen Knoten allein, ohne dass der Host oder ein anderer
   Knoten es hört; was gehalten wird, endet mit der Verbindung des Editors
 - Einen Knoten, den ein Editor nur für sich braucht, etwa einen Rekorder oder eine

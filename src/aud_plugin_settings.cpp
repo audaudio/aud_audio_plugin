@@ -108,6 +108,19 @@ bool readMidiPorts(const Json& config, Settings* out, std::string* error) {
                   error);
 }
 
+// How long the editor of an instance lives.
+bool readEditorLifetime(const Json& config, Settings* out, std::string* error) {
+  std::string lifetime = "view";
+  if (!stringOf(config, "editorLifetime", "plugin.json", false, &lifetime, error)) {
+    return false;
+  }
+  if (lifetime != "view" && lifetime != "instance") {
+    return fail(error, "editorLifetime is \"view\" or \"instance\"");
+  }
+  out->keepsEditor = lifetime == "instance";
+  return true;
+}
+
 bool readParams(const Json& config, Settings* out, std::string* error) {
   const Json* params = config.find("parameters");
   if (params == nullptr || params->isNull()) return true;
@@ -276,7 +289,8 @@ bool parseSettings(const std::string& configText, const std::string& document,
     if (!free->isBool()) return fail(error, "freeRunningTransport is no boolean");
     out->freeRunningTransport = free->boolean;
   }
-  if (!readMidiPorts(config, out, error) || !readParams(config, out, error) ||
+  if (!readEditorLifetime(config, out, error) ||
+      !readMidiPorts(config, out, error) || !readParams(config, out, error) ||
       !readControls(config, out, error)) {
     return false;
   }

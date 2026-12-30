@@ -1,0 +1,37 @@
+<!--
+@license
+Copyright (c) Audanika. All Rights Reserved.
+
+Use of this source code is governed by terms that can be
+found in the LICENSE file in the root of this package.
+-->
+
+# Ein Editor, der ohne Ansicht bleibt
+
+## Motivation
+
+- Ein Editor lebt so lange wie seine Ansicht. Ein Plugin, das seine Noten im Editor
+  macht, verstummt, wenn der Host das Fenster schließt
+
+## Strategie
+
+- `plugin.json` sagt, wie lange ein Editor lebt: `"editorLifetime"` ist `"view"`, wie
+  bisher und von selbst, oder `"instance"`
+- Das Protokoll sagt, was ein Editor ohne Ansicht wissen muss, den Rest machen die
+  Shells
+
+## Was neu ist
+
+- `Settings::keepsEditor`, aus `"editorLifetime"`
+- Version 6 des Protokolls: `AudShellWelcome.editorStays` und `AudShellHidden`, mit
+  dem ein Editor auf `AudShellHide` antwortet, sobald er das Fenster einer Ansicht
+  verlassen hat
+- Ein Editor, der bleibt, bekommt eine Begrüßung. Ansichten kommen mit
+  `AudShellPlace` und `AudShellShow` und gehen mit `AudShellHide`
+
+## Offene Punkte
+
+- Ein Editor, dessen Hello eine Version unter 6 nennt, antwortet nicht. Eine Shell,
+  deren Host sich ein Fenster mit dem Editor teilt, beendet einen solchen mit seiner
+  Ansicht
+- `AudShellMessage` hat eine Art mehr für einen Editor, der über alle verzweigt

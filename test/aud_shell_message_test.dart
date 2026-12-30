@@ -161,6 +161,7 @@ void main() {
         'settings': '',
         'midiPorts': 0,
         'hasRemoteInput': false,
+        'editorStays': false,
       },
     ),
     (
@@ -176,6 +177,7 @@ void main() {
         settings: '{"hold":true}',
         midiPorts: 64,
         hasRemoteInput: true,
+        editorStays: true,
       ),
       {
         'type': 'welcome',
@@ -193,6 +195,7 @@ void main() {
         'settings': '{"hold":true}',
         'midiPorts': 64,
         'hasRemoteInput': true,
+        'editorStays': true,
       },
     ),
     (
@@ -300,6 +303,7 @@ void main() {
     ),
     (const AudShellShow(instance: 2), {'type': 'show', 'instance': 2}),
     (const AudShellHide(instance: 2), {'type': 'hide', 'instance': 2}),
+    (const AudShellHidden(instance: 2), {'type': 'hidden', 'instance': 2}),
     (const AudShellRemove(instance: 2), {'type': 'remove', 'instance': 2}),
     (const AudShellClose(), {'type': 'close'}),
   ];
@@ -404,6 +408,7 @@ void main() {
       expect(welcome.settings, isEmpty);
       expect(welcome.midiPorts, 0);
       expect(welcome.hasRemoteInput, isFalse);
+      expect(welcome.editorStays, isFalse);
     });
   });
 

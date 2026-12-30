@@ -117,6 +117,24 @@ int main() {
     });
   });
 
+  group("the lifetime of the editor", [] {
+    test("is that of the view, or of the instance", [] {
+      const auto keeps = [](const std::string& keys) {
+        Settings settings;
+        std::string error;
+        const bool ok = parseSettings(R"({"schema": 1, "name": "x")" + keys + "}",
+                                      kDocument, kPresets, &settings, &error);
+        expectEqual(error.empty(), ok);
+        return ok ? int(settings.keepsEditor) : -1;
+      };
+      expectEqual(keeps(""), 0);
+      expectEqual(keeps(R"(, "editorLifetime": "view")"), 0);
+      expectEqual(keeps(R"(, "editorLifetime": "instance")"), 1);
+      expectEqual(keeps(R"(, "editorLifetime": "forever")"), -1);
+      expectEqual(keeps(R"(, "editorLifetime": 1)"), -1);
+    });
+  });
+
   group("the MIDI ports", [] {
     const auto read = [](const std::string& keys, Settings* settings) {
       std::string error;

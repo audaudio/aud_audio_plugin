@@ -77,6 +77,9 @@ struct Settings {
   double editorHeight = 640;
   double editorMinWidth = 768;
   double editorMinHeight = 480;
+  // Whether an instance keeps its editor while it lives, without a view, or ends
+  // it with the view.
+  bool keepsEditor = false;
   // The audio inputs of the plugin, 0 or 1; with one the document has an input
   // bus of two channels.
   uint32_t inputs = 0;

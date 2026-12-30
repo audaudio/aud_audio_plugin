@@ -5,6 +5,7 @@
 ### Changed
 
 - Name MIDI outputs and hear a second MIDI input
+- Let an editor stay without a view
 
 ## 1.3.0 - 2026-12-27
 

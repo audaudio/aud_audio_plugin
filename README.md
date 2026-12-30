@@ -59,7 +59,7 @@ It prints:
 
 ```text
 70
-[AudShellHello({type: hello, instance: 0, token: abc, pid: 4711, version: 5})]
+[AudShellHello({type: hello, instance: 0, token: abc, pid: 4711, version: 6})]
 ```
 
 An editor changes the graph of its plugin instance with the calls an app uses on
@@ -79,6 +79,8 @@ final graph = await AudRemoteGraph.open(AudShellGraph.link(messages, send));
 - `AudShellRemoteMidi` brings what arrived at a second MIDI input of the plugin,
   each message with its sample position; the graph gets none of it
 - `AudShellMidiStatus` counts the MIDI that found no room or came late
+- With `"editorLifetime": "instance"` in `plugin.json` the editor stays without a view
+  (`editorStays` of the welcome); it answers `AudShellHide` with `AudShellHidden`
 - `graph.sendMidi` plays one node alone, which neither the host nor another node
   hears; what is held ends with the connection of the editor
 - A node an editor needs only for itself, e.g. a recorder or a preview, is created

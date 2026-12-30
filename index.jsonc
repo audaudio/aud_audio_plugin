@@ -14,7 +14,7 @@
     "Named MIDI outputs an editor plays one by one (Ports, midiPorts), a second MIDI input that reaches the editor (RemoteMidi, remoteInput), room and counts of timed messages",
     "Editor MIDI with a sample position or for the host only, transport for editors, audio input, the folder shared: of app and plugins (AudSharedFolder)",
     "Node build of the core, the graph and the node packages from a package config: recipes, cached objects, generated registration (build-001)",
-    "Dart end of the shell protocol, version 5: AudShellMessage, AudShellGraph.link for an AudRemoteGraph, AudShellTransport, AudShellPortNames, AudShellRemoteMidi, AudShellMidiStatus, and the framing AudShellCodec"
+    "Dart end of the shell protocol, version 6: AudShellMessage, AudShellGraph.link for an AudRemoteGraph, AudShellTransport, AudShellPortNames, AudShellRemoteMidi, AudShellMidiStatus, an editor that stays without a view (editorLifetime, AudShellHidden), and the framing AudShellCodec"
   ],
   "interfaces": {
     "uses": {

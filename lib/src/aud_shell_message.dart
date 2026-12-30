@@ -16,8 +16,10 @@ import 'package:aud_audio_graph/aud_audio_graph.dart';
 /// time and a way for [AudShellMidi], and longer [AudShellSettings]. Version 5
 /// adds the further MIDI outputs of an instance, [AudShellWelcome.midiPorts],
 /// [AudShellPortNames] and [AudShellMidi.port], its second MIDI input,
-/// [AudShellRemoteMidi], and [AudShellMidiStatus].
-const int audShellProtocolVersion = 5;
+/// [AudShellRemoteMidi], and [AudShellMidiStatus]. Version 6 adds an editor
+/// that stays without a view: [AudShellWelcome.editorStays] and
+/// [AudShellHidden].
+const int audShellProtocolVersion = 6;
 
 // #############################################################################
 /// A message of the shell protocol between a plugin shell and its editor:
@@ -50,6 +52,7 @@ sealed class AudShellMessage {
         'midiStatus' => AudShellMidiStatus.fromJson(json),
         'show' => AudShellShow(instance: _instance(json)),
         'hide' => AudShellHide(instance: _instance(json)),
+        'hidden' => AudShellHidden(instance: _instance(json)),
         'remove' => AudShellRemove(instance: _instance(json)),
         'close' => const AudShellClose(),
         _ => throw FormatException('Unknown shell message', json),
@@ -223,6 +226,7 @@ final class AudShellWelcome extends AudShellMessage {
     this.settings = '',
     this.midiPorts = 0,
     this.hasRemoteInput = false,
+    this.editorStays = false,
   });
 
   /// A message from [toJson].
@@ -246,6 +250,7 @@ final class AudShellWelcome extends AudShellMessage {
         settings: json['settings'] as String? ?? '',
         midiPorts: (json['midiPorts'] as num?)?.toInt() ?? 0,
         hasRemoteInput: json['hasRemoteInput'] == true,
+        editorStays: json['editorStays'] == true,
       );
 
   /// The presets of the plugin, in the order of its program list (version
@@ -266,6 +271,12 @@ final class AudShellWelcome extends AudShellMessage {
   /// Whether the instance has a second MIDI input (version 5), whose messages
   /// come as [AudShellRemoteMidi].
   final bool hasRemoteInput;
+
+  /// Whether the instance keeps its editor without a view (version 6): the
+  /// welcome may come before there is one, [AudShellShow] and [AudShellPlace]
+  /// come with each view and [AudShellHide] when it goes, which the editor
+  /// answers with [AudShellHidden]. The connection ends with the instance.
+  final bool editorStays;
 
   /// The index of the preset that plays, -1 for none.
   final int preset;
@@ -303,6 +314,7 @@ final class AudShellWelcome extends AudShellMessage {
     'settings': settings,
     'midiPorts': midiPorts,
     'hasRemoteInput': hasRemoteInput,
+    'editorStays': editorStays,
   };
 }
 
@@ -1068,6 +1080,18 @@ final class AudShellHide extends AudShellMessage {
 
   @override
   Map<String, Object?> toJson() => {'type': 'hide', 'instance': instance};
+}
+
+// #############################################################################
+/// To the plugin: the answer to [AudShellHide] (version 6). The editor has left
+/// the window of the view, so that the host can take it away. An editor that
+/// stays and does not answer within 300 ms is ended and started again.
+final class AudShellHidden extends AudShellMessage {
+  /// Creates the message.
+  const AudShellHidden({super.instance});
+
+  @override
+  Map<String, Object?> toJson() => {'type': 'hidden', 'instance': instance};
 }
 
 // #############################################################################
