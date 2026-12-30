@@ -33,7 +33,11 @@
 // version meets no message it does not know.
 //
 // The session also sends an editor of version 4 the message `transport`
-// (AudShellTransport) while a view of it is open.
+// (AudShellTransport) while a view of it is open, and one of version 5:
+// - remoteMidi (AudShellRemoteMidi): what arrived at the second MIDI input
+// - midiStatus (AudShellMidiStatus): how much of its MIDI the instance could not
+//   take or played late, and what of the second input was lost, since the session
+//   started; sent when a number changed, ten times a second at most
 
 #ifndef AUD_PLUGIN_GRAPH_HPP
 #define AUD_PLUGIN_GRAPH_HPP
@@ -43,10 +47,12 @@
 #include <set>
 #include <string>
 #include <tuple>
+#include <vector>
 
 #include "aud_audio_graph.h"
 #include "aud_json.hpp"
 
+#include "aud_plugin_editor_midi.hpp"
 #include "aud_plugin_engine.hpp"
 
 namespace aud_plugin {
@@ -55,6 +61,11 @@ namespace aud_plugin {
 // The first version of the protocol with the messages of a session; an editor
 // whose hello names an older one gets none.
 constexpr int64_t kGraphProtocolVersion = 4;
+
+// #############################################################################
+// The first version with further MIDI outputs, a second MIDI input and the
+// message about the MIDI that was lost.
+constexpr int64_t kPortsProtocolVersion = 5;
 
 // #############################################################################
 // The conversation of one editor with the graph of one engine; see above.
@@ -66,8 +77,12 @@ class GraphSession : public EngineListener {
   using Sender = std::function<void(aud::Json message)>;
 
   // ...........................................................................
-  // Creates the session of an editor of `engine`, which outlives it.
-  GraphSession(Engine& engine, Sender send);
+  // Creates the session of an editor of `engine`, which outlives it. The editor
+  // said hello with `version`; of `midi`, which plays its MIDI and outlives the
+  // session as well, it hears what was not taken.
+  GraphSession(Engine& engine, Sender send,
+               int64_t version = kGraphProtocolVersion,
+               const EditorMidi* midi = nullptr);
 
   // ...........................................................................
   // [non-realtime] Ends the session: the notes the editor holds end, and its
@@ -97,8 +112,18 @@ class GraphSession : public EngineListener {
   void graphMessage(const AudGraphMessage& message) override;
   void graphChanged() override;
   void transportSeen(const TransportState& state) override;
+  void remotePlayed(const std::vector<RemoteMessage>& messages) override;
+  void looked() override;
 
  private:
+  // What of the MIDI got lost.
+  struct MidiCounts {
+    uint64_t refused = 0;
+    uint64_t late = 0;
+    uint64_t remoteLost = 0;
+  };
+
+  MidiCounts countMidi() const;
   void handle(const aud::Json& message);
   bool sendDocument(bool withTypes);
   void edit(const aud::Json& message);
@@ -111,6 +136,14 @@ class GraphSession : public EngineListener {
 
   Engine& engine_;
   Sender send_;
+  const int64_t version_;
+  const EditorMidi* midi_;
+  // The counts when the session started, those the editor knows, and when it was
+  // told and the log written last.
+  MidiCounts firstCounts_;
+  MidiCounts counts_;
+  int64_t countsToldNs_ = 0;
+  int64_t countsLoggedNs_ = 0;
   // Whether the editor opened the graph.
   bool opened_ = false;
   bool hearsTransport_ = false;

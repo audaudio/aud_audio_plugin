@@ -12,6 +12,10 @@
 //
 //   node scripts/test-native.js           every test
 //   node scripts/test-native.js engine    the tests whose file name holds it
+//   node scripts/test-native.js --tsan [name]
+//                                         the same under ThreadSanitizer, which
+//                                         reports what two threads touch at once
+//                                         (macOS)
 
 'use strict';
 
@@ -43,9 +47,17 @@ if (windows) useVisualStudioLlvm();
 const testDir = path.join(pluginRoot, 'test', 'native');
 const buildDir = path.join(pluginRoot, '.dart_tool', 'plugin-build', 'test');
 
+const tsan = process.argv.includes('--tsan');
+if (tsan && windows) throw new Error('ThreadSanitizer builds run on macOS only');
+
 const target = windows
   ? ['--target=x86_64-pc-windows-msvc', '-fms-runtime-lib=static']
-  : ['-arch', 'arm64', '-mmacosx-version-min=12.0'];
+  : [
+      '-arch',
+      'arm64',
+      '-mmacosx-version-min=12.0',
+      ...(tsan ? ['-fsanitize=thread'] : []),
+    ];
 const frameworks = windows ? [] : ['AppKit', 'CoreFoundation', 'Foundation'];
 const systemLibraries = windows ? ['user32', 'shell32', 'advapi32'] : [];
 
@@ -60,6 +72,7 @@ const bundleSources = coreSources(windows ? 'windows' : 'macos').filter((file) =
 const tests = [
   { file: 'aud_plugin_bundle_test.cpp', sources: bundleSources },
   { file: 'aud_plugin_midi_test.cpp', sources: [source('aud_plugin_midi.cpp')] },
+  { file: 'aud_plugin_ports_test.cpp', sources: [source('aud_plugin_ports.cpp')] },
   {
     file: 'aud_plugin_editor_midi_test.cpp',
     sources: [source('aud_plugin_editor_midi.cpp'), source('aud_plugin_midi.cpp')],
@@ -77,6 +90,7 @@ const tests = [
       ...bundleSources,
       source('aud_plugin_engine.cpp'),
       source('aud_plugin_midi.cpp'),
+      source('aud_plugin_remote.cpp'),
       source('aud_plugin_settings.cpp'),
       source('aud_plugin_sync.cpp'),
       source('aud_plugin_transport.cpp'),
@@ -88,8 +102,27 @@ const tests = [
     file: 'aud_plugin_graph_test.cpp',
     sources: [
       ...bundleSources,
+      source('aud_plugin_editor_midi.cpp'),
       source('aud_plugin_engine.cpp'),
       source('aud_plugin_graph.cpp'),
+      source('aud_plugin_midi.cpp'),
+      source('aud_plugin_remote.cpp'),
+      source('aud_plugin_settings.cpp'),
+      source('aud_plugin_sync.cpp'),
+      source('aud_plugin_transport.cpp'),
+    ],
+    graph: true,
+    packages: [],
+  },
+  {
+    file: 'aud_plugin_remote_test.cpp',
+    sources: [
+      ...bundleSources,
+      source('aud_plugin_editor_midi.cpp'),
+      source('aud_plugin_engine.cpp'),
+      source('aud_plugin_graph.cpp'),
+      source('aud_plugin_midi.cpp'),
+      source('aud_plugin_remote.cpp'),
       source('aud_plugin_settings.cpp'),
       source('aud_plugin_sync.cpp'),
       source('aud_plugin_transport.cpp'),
@@ -101,8 +134,11 @@ const tests = [
     file: 'aud_plugin_editor_test.cpp',
     sources: [
       ...bundleSources,
+      source('aud_plugin_editor_midi.cpp'),
       source('aud_plugin_engine.cpp'),
       source('aud_plugin_graph.cpp'),
+      source('aud_plugin_midi.cpp'),
+      source('aud_plugin_remote.cpp'),
       source('aud_plugin_settings.cpp'),
       source('aud_plugin_sync.cpp'),
       source('aud_plugin_transport.cpp'),
@@ -187,7 +223,7 @@ async function buildTest(test) {
 }
 
 async function main() {
-  const filter = process.argv[2] ?? '';
+  const filter = process.argv.slice(2).find((arg) => !arg.startsWith('--')) ?? '';
   const selected = tests.filter((test) => test.file.includes(filter));
   if (selected.length === 0) {
     throw new Error(`No native test matches ${filter}`);

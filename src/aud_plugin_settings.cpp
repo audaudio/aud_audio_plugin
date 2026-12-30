@@ -15,6 +15,8 @@
 #include "aud_audio_graph.h"
 #include "aud_json.hpp"
 
+#include "aud_plugin_ports.hpp"
+
 namespace aud_plugin {
 
 using aud::Json;
@@ -90,6 +92,20 @@ bool readInputs(const Json& config, const Json& document, Settings* out,
                            (out->inputs == 0 ? "[]" : "[2]"));
   }
   return true;
+}
+
+// The further MIDI outputs and the second MIDI input.
+bool readMidiPorts(const Json& config, Settings* out, std::string* error) {
+  if (const Json* ports = config.find("midiPorts")) {
+    if (!ports->isInteger() || ports->integer() < 0 ||
+        ports->integer() > static_cast<int64_t>(kMaxMidiPorts)) {
+      return fail(error,
+                  "midiPorts is a number from 0 to " + std::to_string(kMaxMidiPorts));
+    }
+    out->midiPorts = static_cast<uint32_t>(ports->integer());
+  }
+  return stringOf(config, "remoteInput", "plugin.json", false, &out->remoteInput,
+                  error);
 }
 
 bool readParams(const Json& config, Settings* out, std::string* error) {
@@ -260,7 +276,8 @@ bool parseSettings(const std::string& configText, const std::string& document,
     if (!free->isBool()) return fail(error, "freeRunningTransport is no boolean");
     out->freeRunningTransport = free->boolean;
   }
-  if (!readParams(config, out, error) || !readControls(config, out, error)) {
+  if (!readMidiPorts(config, out, error) || !readParams(config, out, error) ||
+      !readControls(config, out, error)) {
     return false;
   }
   Json documentJson;
@@ -320,6 +337,11 @@ std::string encodeState(const ShellState& state) {
   }
   root.set("controls", std::move(controls));
   if (!state.editor.empty()) root.set("editor", Json::ofString(state.editor));
+  if (!state.ports.empty()) {
+    Json ports = Json::ofArray();
+    for (const std::string& name : state.ports) ports.push(Json::ofString(name));
+    root.set("ports", std::move(ports));
+  }
   if (hasDocument) root.set("document", std::move(document));
   std::string text;
   aud::writeJson(root, 0, &text);
@@ -371,6 +393,13 @@ bool decodeState(const std::string& text, ShellState* out, std::string* error) {
   if (!stringOf(root, "editor", "state", false, &out->editor, error)) return false;
   if (out->editor.size() > kMaxEditorSettings) {
     return fail(error, "state editor is too long");
+  }
+  if (const Json* ports = root.find("ports")) {
+    if (!ports->isArray()) return fail(error, "state ports is no list");
+    for (const Json& name : ports->array) {
+      if (!name.isString()) return fail(error, "state ports has a name that is no text");
+      out->ports.push_back(name.string);
+    }
   }
   return true;
 }

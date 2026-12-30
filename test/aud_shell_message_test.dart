@@ -77,6 +77,54 @@ void main() {
       },
     ),
     (
+      const AudShellMidi([0x90, 60, 100], at: 4800, port: 3),
+      {
+        'type': 'midi',
+        'instance': 0,
+        'bytes': [0x90, 60, 100],
+        'at': 4800,
+        'port': 3,
+      },
+    ),
+    (
+      const AudShellPortNames(['Strings', ''], instance: 1),
+      {
+        'type': 'portNames',
+        'instance': 1,
+        'names': ['Strings', ''],
+      },
+    ),
+    (
+      const AudShellRemoteMidi([
+        AudShellRemoteEvent([0x90, 60, 100], at: 96000),
+        AudShellRemoteEvent([0xD0, 5], at: 96001),
+      ], instance: 1),
+      {
+        'type': 'remoteMidi',
+        'instance': 1,
+        'events': [
+          {
+            'bytes': [0x90, 60, 100],
+            'at': 96000,
+          },
+          {
+            'bytes': [0xD0, 5],
+            'at': 96001,
+          },
+        ],
+      },
+    ),
+    (
+      const AudShellMidiStatus(refused: 1, late: 2, remoteLost: 3, instance: 1),
+      {
+        'type': 'midiStatus',
+        'instance': 1,
+        'refused': 1,
+        'late': 2,
+        'remoteLost': 3,
+      },
+    ),
+    (
       const AudShellGraph({'kind': 'adopted', 'revision': 3}, instance: 1),
       {'type': 'graph', 'instance': 1, 'kind': 'adopted', 'revision': 3},
     ),
@@ -111,6 +159,8 @@ void main() {
         'presets': <Object?>[],
         'preset': -1,
         'settings': '',
+        'midiPorts': 0,
+        'hasRemoteInput': false,
       },
     ),
     (
@@ -124,6 +174,8 @@ void main() {
         presets: [AudShellPresetInfo(id: 'a', name: 'A')],
         preset: 0,
         settings: '{"hold":true}',
+        midiPorts: 64,
+        hasRemoteInput: true,
       ),
       {
         'type': 'welcome',
@@ -139,6 +191,8 @@ void main() {
         ],
         'preset': 0,
         'settings': '{"hold":true}',
+        'midiPorts': 64,
+        'hasRemoteInput': true,
       },
     ),
     (
@@ -348,6 +402,8 @@ void main() {
         'version': 2,
       });
       expect(welcome.settings, isEmpty);
+      expect(welcome.midiPorts, 0);
+      expect(welcome.hasRemoteInput, isFalse);
     });
   });
 

@@ -80,6 +80,12 @@ struct Settings {
   // The audio inputs of the plugin, 0 or 1; with one the document has an input
   // bus of two channels.
   uint32_t inputs = 0;
+  // The MIDI outputs behind "MIDI Out", 0 to kMaxMidiPorts, which the editor
+  // names (aud_plugin_ports.hpp).
+  uint32_t midiPorts = 0;
+  // The name of a second MIDI input, whose messages go to the editor and not into
+  // the graph; empty for none.
+  std::string remoteInput;
   // The graph document as JSON text.
   std::string document;
   std::vector<ShellPreset> presets;
@@ -89,6 +95,11 @@ struct Settings {
   // ...........................................................................
   // The index of the preset `id`, or -1.
   int32_t presetIndex(const std::string& id) const;
+
+  // ...........................................................................
+  // Whether an instance has something to do while nothing sounds: a host has to
+  // process it all the time then.
+  bool playsSilently() const { return midiPorts > 0 || !remoteInput.empty(); }
 };
 
 // #############################################################################
@@ -118,6 +129,9 @@ struct ShellState {
   // The graph document as JSON text (aud_host_save); empty for that of the
   // bundle.
   std::string document;
+  // The names of the MIDI outputs as Ports::saved() gives them; empty while
+  // nobody named one.
+  std::vector<std::string> ports;
 };
 
 // #############################################################################

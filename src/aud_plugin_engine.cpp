@@ -399,6 +399,12 @@ void Engine::pushParam(uint32_t id, float plain) {
 }
 
 // .............................................................................
+void Engine::pushRemote(const AudEvent& event) AUD_PLUGIN_NONBLOCKING {
+  remote_.push(event, samplePosition());
+  wake_.post();
+}
+
+// .............................................................................
 void Engine::waitForParams() {
   const uint64_t target = pushed_.load(std::memory_order_acquire);
   const int64_t deadline = aud_clock_now_ns() + kOfflineWaitNs;
@@ -851,6 +857,8 @@ void Engine::loop() {
       if (stopping_ && tasks_.empty()) break;
       tasks.swap(tasks_);
     }
+    // First, as an editor waits for it: a task may take long.
+    drainRemote();
     for (const auto& task : tasks) task();
     if (!tasks.empty()) {
       std::lock_guard<std::mutex> lock(mutex_);
@@ -877,6 +885,7 @@ void Engine::loop() {
           listener->transportSeen(transport);
         }
       }
+      for (EngineListener* listener : listeners_) listener->looked();
     }
   }
 }
@@ -920,6 +929,12 @@ void Engine::collectParams() {
   }
   std::sort(params_.begin(), params_.end(),
             [](const EngineParam& a, const EngineParam& b) { return a.id < b.id; });
+}
+
+void Engine::drainRemote() {
+  const std::vector<RemoteMessage> messages = remote_.take();
+  if (messages.empty()) return;
+  for (EngineListener* listener : listeners_) listener->remotePlayed(messages);
 }
 
 void Engine::drainParams() {

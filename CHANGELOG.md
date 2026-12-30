@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- Name MIDI outputs and hear a second MIDI input
+
 ## 1.3.0 - 2026-12-27
 
 ### Removed
@@ -53,6 +59,7 @@
 - Add the blog post of this change, in English and German
 
 - Bring the README to the README template, in English and German
+
 
 ## 0.1.0 - 2026-10-26
 

@@ -9,7 +9,9 @@
 
 #include "aud_plugin_editor_midi.hpp"
 
+#include <algorithm>
 #include <atomic>
+#include <random>
 #include <string>
 #include <thread>
 #include <vector>
@@ -28,11 +30,18 @@ constexpr double kRate = 48000;
 using Bytes = std::vector<uint8_t>;
 
 // Plays blocks and writes down what sounds as "<sample>:<status> <key>",
-// with an h for the host only.
+// with an h for the host only and @<port> for a further output.
 struct Player {
+  explicit Player(uint32_t ports = 0) { midi.prepare(ports); }
+
   bool play(const Bytes& bytes, std::optional<int64_t> at = std::nullopt,
-            bool hostOnly = false) {
-    return midi.play(bytes, at, hostOnly, position, kRate);
+            bool hostOnly = false, uint32_t port = 0) {
+    return midi.play(bytes, at, hostOnly, position, kRate, port);
+  }
+
+  bool playAt(uint32_t port, const Bytes& bytes,
+              std::optional<int64_t> at = std::nullopt) {
+    return play(bytes, at, false, port);
   }
 
   std::vector<std::string> block(uint32_t frames) {
@@ -42,7 +51,7 @@ struct Player {
       std::snprintf(text, sizeof(text), "%lld:%02x %d%s",
                     static_cast<long long>(position + offset), m.status, m.data1,
                     m.hostOnly ? "h" : "");
-      heard.push_back(text);
+      heard.push_back(text + (m.port > 0 ? "@" + std::to_string(m.port) : ""));
     });
     position += frames;
     return heard;
@@ -62,6 +71,28 @@ struct Player {
 };
 
 using Heard = std::vector<std::string>;
+
+// The list the messages waited in before there was a heap: one is put behind
+// those of the same time or an earlier one.
+struct Listed {
+  void play(int64_t at, uint8_t key) {
+    auto place = waiting.end();
+    while (place != waiting.begin() && (place - 1)->first > at) --place;
+    waiting.insert(place, {at, key});
+  }
+
+  Heard until(int64_t end) {
+    Heard heard;
+    while (!waiting.empty() && waiting.front().first < end) {
+      heard.push_back(std::to_string(waiting.front().first) + ":90 " +
+                      std::to_string(waiting.front().second));
+      waiting.erase(waiting.begin());
+    }
+    return heard;
+  }
+
+  std::vector<std::pair<int64_t, uint8_t>> waiting;
+};
 
 }  // namespace
 
@@ -152,7 +183,123 @@ int main() {
     });
   });
 
+  group("a message with a port", [] {
+    test("leaves there and nowhere else", [] {
+      Player p(3);
+      expectEqual(p.playAt(1, {0x90, 60, 100}), true);
+      expectEqual(p.playAt(3, {0xB0, 1, 100, 0xE0, 0, 64, 0xD0, 9}, 10), true);
+      expectEqual(p.block(64), Heard({"0:90 60h@1", "10:b0 1h@3", "10:e0 0h@3",
+                                      "10:d0 9h@3"}));
+    });
+    test("is refused when the instance has no such output", [] {
+      Player p(3);
+      expectEqual(p.playAt(4, {0x90, 60, 100, 0x80, 60, 0}), false);
+      expectEqual(p.playAt(0xFFFFFFFF, {0x90, 60, 100}, 10), false);
+      expectEqual(p.midi.refused(), uint64_t{3});
+      expectEqual(p.block(64), Heard());
+      Player without;
+      expectEqual(without.playAt(1, {0x90, 60, 100}), false);
+      expectEqual(without.midi.refused(), uint64_t{1});
+    });
+  });
+
+  group("the room", [] {
+    test("grows with the outputs", [] {
+      for (const auto& [ports, room] :
+           std::vector<std::pair<uint32_t, uint32_t>>{{0, 1024}, {1, 1024}, {64, 16384}}) {
+        Player p(ports);
+        expectEqual(p.midi.maxWaiting(), room);
+        uint32_t taken = 0;
+        while (p.playAt(ports, {0xB0, 1, 1}, 1000)) ++taken;
+        expectEqual(taken, room / 2);
+        expectEqual(p.midi.refused(), uint64_t{1});
+        // The end of a note finds room behind all that.
+        uint32_t ends = 0;
+        while (p.playAt(ports, {0x80, 60, 0}, 1000)) ++ends;
+        expectEqual(ends, room / 2);
+        expectEqual(p.until(2048, 512).size(), size_t{room});
+      }
+    });
+    test("takes a hundred controllers for each of 64 outputs", [] {
+      Player p(64);
+      bool all = true;
+      for (uint8_t i = 0; i < 100; ++i) {
+        for (uint32_t port = 1; port <= 64; ++port) {
+          all = p.playAt(port, {0xB0, 1, i}, 1000 + 100 * i) && all;
+        }
+      }
+      expectEqual(all, true);
+      expectEqual(p.midi.refused(), uint64_t{0});
+      expectEqual(p.until(12000, 512).size(), size_t{6400});
+      expectEqual(p.midi.late(), uint64_t{0});
+    });
+  });
+
+  group("the order", [] {
+    test("is that of the times, then that of the arrival", [] {
+      std::mt19937 random(7);
+      for (const uint32_t frames : {64u, 1000u}) {
+        Player p(4);
+        Listed listed;
+        Heard heard;
+        Heard expected;
+        for (int round = 0; round < 200; ++round) {
+          for (uint32_t i = random() % 20; i > 0; --i) {
+            const int64_t at = p.position + static_cast<int64_t>(random() % 40) * 50;
+            const uint8_t key = static_cast<uint8_t>(random() % 128);
+            p.play({0x90, key, 100}, at);
+            listed.play(at, key);
+          }
+          for (std::string& text : p.block(frames)) heard.push_back(std::move(text));
+          for (std::string& text : listed.until(p.position)) {
+            expected.push_back(std::move(text));
+          }
+        }
+        expectEqual(heard.size() > 500, true);
+        expectEqual(heard == expected, true);
+      }
+    });
+  });
+
+  group("late", [] {
+    test("counts what came behind its time", [] {
+      Player p;
+      p.until(1024, 256);
+      p.play({0x90, 60, 100, 0x90, 61, 100}, 1023);
+      p.play({0x90, 62, 100}, 1024);
+      p.play({0x90, 63, 100});
+      expectEqual(p.block(256), Heard({"1024:90 63", "1024:90 60", "1024:90 61",
+                                       "1024:90 62"}));
+      expectEqual(p.midi.late(), uint64_t{2});
+      expectEqual(p.midi.refused(), uint64_t{0});
+    });
+  });
+
   group("release", [] {
+    test("ends the notes at the outputs they sound at", [] {
+      Player p(70);
+      p.playAt(1, {0x90, 60, 100, 0xB0, 64, 127});
+      p.playAt(2, {0x9F, 127, 100, 0x90, 0, 100});
+      p.playAt(70, {0x90, 64, 100, 0x90, 63, 100, 0x90, 65, 100, 0x80, 65, 0});
+      p.play({0x90, 60, 100});
+      p.block(64);
+      p.playAt(2, {0x80, 0, 0}, 5000);
+      p.midi.release();
+      expectEqual(p.block(64),
+                  Heard({"64:80 60", "64:80 60h@1", "64:80 0h@2", "64:8f 127h@2",
+                         "64:80 63h@70", "64:80 64h@70", "64:b0 64h@1"}));
+      p.midi.release();
+      expectEqual(p.block(64), Heard());
+    });
+    test("lets the next editor play at the same output", [] {
+      Player p(2);
+      p.playAt(2, {0x90, 60, 100});
+      p.midi.release();
+      p.playAt(2, {0x90, 60, 100});
+      p.playAt(2, {0x80, 60, 0}, 100);
+      expectEqual(p.block(64), Heard({"0:90 60h@2", "0:80 60h@2", "0:90 60h@2"}));
+      expectEqual(p.block(64), Heard({"100:80 60h@2"}));
+    });
     test("drops what waits, then ends the notes on their way", [] {
       Player p;
       p.play({0x90, 60, 100});
@@ -217,6 +364,7 @@ int main() {
   group("threads", [] {
     test("an editor plays while blocks render", [] {
       EditorMidi midi;
+      midi.prepare(5);
       std::atomic<int64_t> position{0};
       std::atomic<bool> stop{false};
       int held = 0;
@@ -236,8 +384,9 @@ int main() {
         const uint8_t key = static_cast<uint8_t>(i % 128);
         const int64_t now = position.load();
         // Every key sounds once at a time.
-        if (midi.play({0x90, key, 100}, std::nullopt, false, now, kRate)) {
-          while (!midi.play({0x80, key, 0}, std::nullopt, false, now, kRate)) {
+        const uint32_t port = static_cast<uint32_t>(i % 6);
+        if (midi.play({0x90, key, 100}, std::nullopt, false, now, kRate, port)) {
+          while (!midi.play({0x80, key, 0}, std::nullopt, false, now, kRate, port)) {
             std::this_thread::yield();
           }
         }

@@ -17,7 +17,9 @@
 //   to the control thread, which wakes on a semaphore the realtime thread
 //   posts. A change the graph's queue refuses waits on the control thread
 //   and is passed on again; its value counts as current. A preset a host
-//   asks for in a block travels the same way, newest request first.
+//   asks for in a block travels the same way, newest request first. So does what
+//   arrives at the second MIDI input, which the control thread hands to the
+//   editors at once (aud_plugin_remote.hpp).
 // - Other threads hand tasks to the control thread with run() and wait.
 // - The graph of the document can be edited while it plays, on the control
 //   thread (editGraph). The parameters the host sees stay what they are: a
@@ -45,6 +47,7 @@
 #include "aud_spsc_queue.hpp"
 
 #include "aud_plugin_config.hpp"
+#include "aud_plugin_remote.hpp"
 #include "aud_plugin_settings.hpp"
 #include "aud_plugin_sync.hpp"
 #include "aud_plugin_transport.hpp"
@@ -146,6 +149,16 @@ class EngineListener {
   // ...........................................................................
   // The transport of the last block, with every look at the notifications.
   virtual void transportSeen(const TransportState& state) = 0;
+
+  // ...........................................................................
+  // MIDI arrived at the second input since the last call; told at once.
+  virtual void remotePlayed(const std::vector<RemoteMessage>& messages) {
+    (void)messages;
+  }
+
+  // ...........................................................................
+  // Time passed: every look at the notifications, some thirty times a second.
+  virtual void looked() {}
 };
 
 // #############################################################################
@@ -254,6 +267,17 @@ class Engine {
   // ...........................................................................
   // [realtime] Hands a parameter change to the control thread.
   void pushParam(uint32_t id, float plain);
+
+  // ...........................................................................
+  // [realtime] Hands `event`, a MIDI event of the next block that arrived at the
+  // second input, to the control thread, which tells the listeners; the graph
+  // does not get it. render() is called behind it.
+  void pushRemote(const AudEvent& event) AUD_PLUGIN_NONBLOCKING;
+
+  // ...........................................................................
+  // [any thread] The events of the second input that found no room since the
+  // start.
+  uint64_t lostRemote() const { return remote_.lost(); }
 
   // ...........................................................................
   // [realtime] Renders one block into planar output channels.
@@ -383,6 +407,7 @@ class Engine {
   bool loadOnControl(const std::string& document, std::string* error);
   void collectParams();
   void drainParams();
+  void drainRemote();
   void applyRequestedPreset();
   void dropRequestedPreset();
   bool restoreOnControl(const std::string& document, std::string* error);
@@ -422,6 +447,7 @@ class Engine {
 
   // Realtime to control.
   AudSpscQueue<ParamChange> changes_;
+  RemoteMidi remote_;
   Semaphore wake_;
   std::atomic<uint64_t> droppedParams_{0};
   // The changes pushed, and those the control thread took from the ring
