@@ -47,6 +47,7 @@ sealed class AudShellMessage {
         'graph' => AudShellGraph.fromJson(json),
         'transport' => AudShellTransport.fromJson(json),
         'portNames' => AudShellPortNames.fromJson(json),
+        'portRetrigger' => AudShellPortRetrigger.fromJson(json),
         'remoteMidi' => AudShellRemoteMidi.fromJson(json),
         'midiStatus' => AudShellMidiStatus.fromJson(json),
         'show' => AudShellShow(instance: _instance(json)),
@@ -223,6 +224,7 @@ final class AudShellWelcome extends AudShellMessage {
     this.preset = -1,
     this.settings = '',
     this.midiPorts = 0,
+    this.mergesSources = false,
     this.hasRemoteInput = false,
   });
 
@@ -246,6 +248,7 @@ final class AudShellWelcome extends AudShellMessage {
         preset: (json['preset'] as num?)?.toInt() ?? -1,
         settings: json['settings'] as String? ?? '',
         midiPorts: (json['midiPorts'] as num?)?.toInt() ?? 0,
+        mergesSources: json['mergesSources'] == true,
         hasRemoteInput: json['hasRemoteInput'] == true,
       );
 
@@ -254,6 +257,12 @@ final class AudShellWelcome extends AudShellMessage {
   /// number; [AudShellPortNames] names them all. 0 for none, and for a plugin
   /// of an older version, which would play such a message in its graph.
   final int midiPorts;
+
+  /// Whether the instance merges what several sources play at one of the
+  /// [midiPorts]: an editor sends [AudShellMidi.source] and
+  /// [AudShellPortRetrigger] only then. Another instance plays every message as
+  /// it comes.
+  final bool mergesSources;
 
   /// Whether the instance has a second MIDI input, whose messages reach the
   /// editor as [AudShellRemoteMidi] instead of the graph (version 5).
@@ -303,6 +312,7 @@ final class AudShellWelcome extends AudShellMessage {
     'preset': preset,
     'settings': settings,
     if (midiPorts > 0) 'midiPorts': midiPorts,
+    if (mergesSources) 'mergesSources': true,
     if (hasRemoteInput) 'hasRemoteInput': true,
   };
 }
@@ -554,8 +564,9 @@ final class AudShellMidi extends AudShellMessage {
     this.at,
     this.hostOnly = false,
     this.port,
+    this.source,
     super.instance,
-  });
+  }) : assert(source == null || (source >= 0 && source < sources));
 
   /// A message from [toJson].
   factory AudShellMidi.fromJson(Map<String, Object?> json) => AudShellMidi(
@@ -566,14 +577,30 @@ final class AudShellMidi extends AudShellMessage {
     at: (json['at'] as num?)?.toInt(),
     hostOnly: json['hostOnly'] == true,
     port: (json['port'] as num?)?.toInt(),
+    source: (json['source'] as num?)?.toInt(),
     instance: _instance(json),
   );
+
+  /// The number of sources an output tells apart.
+  static const int sources = 64;
 
   /// The MIDI output the messages leave at, from 1 to
   /// [AudShellWelcome.midiPorts] (version 5): to the host only, there, at
   /// their time; neither the graph nor the first output gets them. Null sends
   /// them as [hostOnly] says. The plugin refuses a port beyond its outputs.
   final int? port;
+
+  /// Who plays the output [port], from 0 to [sources] - 1, when several do: a
+  /// tone more than one of them plays leaves once, with the first note on and
+  /// the last note off, each at its time. [AudShellPortRetrigger] says what
+  /// becomes of a note on in between. All notes off and its relatives end the
+  /// notes of their channel for every source; everything else leaves as it
+  /// comes.
+  ///
+  /// It counts with a [port] only. Null leaves the message out of this: send
+  /// everything for an output with a source, or nothing. An instance merges if
+  /// [AudShellWelcome.mergesSources] says so.
+  final int? source;
 
   /// Complete MIDI 1.0 messages with their status bytes.
   final List<int> bytes;
@@ -596,6 +623,43 @@ final class AudShellMidi extends AudShellMessage {
     'at': ?at,
     if (hostOnly) 'hostOnly': true,
     'port': ?port,
+    'source': ?source,
+  };
+}
+
+// #############################################################################
+/// To the plugin: on which channels a note on of a tone that sounds already
+/// strikes it again at the output [port], when several sources play it
+/// ([AudShellMidi.source]). On the others it is dropped.
+///
+/// Every channel strikes again until an editor says otherwise. No project keeps
+/// it: an editor sends it when it connects. It counts for the notes that sound
+/// afterwards.
+final class AudShellPortRetrigger extends AudShellMessage {
+  /// Creates the message.
+  const AudShellPortRetrigger(this.port, this.channels, {super.instance});
+
+  /// A message from [toJson].
+  factory AudShellPortRetrigger.fromJson(Map<String, Object?> json) =>
+      AudShellPortRetrigger(
+        _int(json, 'port'),
+        _int(json, 'channels'),
+        instance: _instance(json),
+      );
+
+  /// The output, from 1 to [AudShellWelcome.midiPorts].
+  final int port;
+
+  /// The channels that strike again: bit n stands for MIDI channel n + 1, 65535
+  /// for all. `AudNoteMerge.mask` makes the number from a list of channels.
+  final int channels;
+
+  @override
+  Map<String, Object?> toJson() => {
+    'type': 'portRetrigger',
+    'instance': instance,
+    'port': port,
+    'channels': channels,
   };
 }
 

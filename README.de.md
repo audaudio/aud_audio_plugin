@@ -87,6 +87,13 @@ final graph = await AudRemoteGraph.open(AudShellGraph.link(messages, send));
   enthält ihn, der Graph gilt seinetwegen nicht als geändert, und er geht mit der
   Verbindung des Editors, auch wenn das Fenster schließt, ohne dass der es erfährt
 - `AudShellSettings` fasst 4 MB; Plugins vor Version 4 behalten 256 KB
+- Mehrere Quellen eines Editors dürfen einen weiteren MIDI-Ausgang
+  (`AudShellMidi.port`) spielen, etwa ein Arpeggiator und ein Keyboard: Mit
+  `AudShellMidi.source`, 0 bis 63, geht ein Ton, den mehr als eine von ihnen spielt,
+  einmal hinaus, mit dem ersten Note-on und dem letzten Note-off, jedes zu seiner
+  Zeit. `AudShellPortRetrigger` sagt je Kanal, ob ein Note-on dazwischen ihn neu
+  anschlägt, wie es ohne die Nachricht geschieht. Für einen Ausgang alles mit einer
+  Quelle senden oder nichts, und nur, wenn `mergesSources` der Begrüßung wahr ist
 - `AudSharedFolder.path` gibt einer App den Ordner, den ihre Plugins unter
   `shared:<path>` finden
 

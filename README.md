@@ -88,6 +88,12 @@ final graph = await AudRemoteGraph.open(AudShellGraph.link(messages, send));
   plays at, and a second MIDI input (`remoteInput`), whose messages reach the
   editor as `AudShellRemoteMidi` and never the graph; `AudShellMidiStatus`
   tells what was refused, late or lost
+- Several sources of an editor may play one such output, e.g. an arpeggiator and a
+  keyboard: with `AudShellMidi.source`, 0 to 63, a tone more than one of them plays
+  leaves once, with the first note on and the last note off, each at its time.
+  `AudShellPortRetrigger` says per channel whether a note on in between strikes it
+  again, as it does without the message. Send everything for an output with a source,
+  or nothing, and only when `mergesSources` of the welcome is true
 - `AudSharedFolder.path` gives an app the folder its plugins find at
   `shared:<path>`
 
@@ -128,7 +134,8 @@ final graph = await AudRemoteGraph.open(AudShellGraph.link(messages, send));
   `plugin.json`, the graph document, the presets and the state of an instance
   (`aud_plugin_settings`, see [doc/plugin-config.md](doc/plugin-config.md));
   the graph in the hands of an editor, its adoption, node messages and the
-  transport (`aud_plugin_graph`); the editor's MIDI with its times
+  transport (`aud_plugin_graph`); the editor's MIDI with its times,
+  its outputs and the rules for several sources at one of them
   (`aud_plugin_editor_midi`);
   a host's MIDI as UMP events (`aud_plugin_midi`) and its transport as the
   graph's (`aud_plugin_transport`); the content locations around a plugin's

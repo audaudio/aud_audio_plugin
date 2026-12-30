@@ -10,6 +10,12 @@
 // graph and to the host, to the host only, or to one of the further MIDI
 // outputs of the instance only.
 //
+// Several sources of an editor may play one further output, e.g. an arpeggiator
+// and a keyboard. A message that names its source goes through the rules of its
+// output (NoteMergeRules), so that a tone several of them play leaves once: with
+// the first note on and the last note off. They count a message when it sounds,
+// not when it was sent. One without a source leaves as it came.
+//
 // The notes an editor holds are known where they sound, on the realtime
 // thread. An editor that goes leaves with release(): first what waits is
 // dropped, then the held notes end, each on the way it was sent. The other
@@ -28,6 +34,7 @@
 #include <optional>
 #include <vector>
 
+#include "aud_graph_note_merge_rules.hpp"
 #include "aud_spsc_queue.hpp"
 
 #include "aud_plugin_config.hpp"
@@ -45,6 +52,8 @@ struct EditorMidiMessage {
   // The further output it leaves at, from 1; 0 for the first one or the graph,
   // as hostOnly says. A message with a port is for the host only.
   uint32_t port = 0;
+  // Who plays that output, 0 to 63; none for a message past its rules.
+  std::optional<uint8_t> source;
 };
 
 // #############################################################################
@@ -62,6 +71,10 @@ class EditorMidi {
   static constexpr uint32_t kWaitingPerOutput = 256;
 
   // ...........................................................................
+  // The sources a further output tells apart.
+  static constexpr uint32_t kSources = 64;
+
+  // ...........................................................................
   // How far ahead a message may be timed, in seconds.
   static constexpr double kMaxAhead = 10;
 
@@ -71,7 +84,7 @@ class EditorMidi {
 
   // ...........................................................................
   // [non-realtime] Makes room for `outputs` further outputs: the places that
-  // wait, the queue and the held notes of each. Before the first block and
+  // wait, the queue, the held notes and the rules of each. Before the first block and
   // before play(); it allocates.
   void prepare(uint32_t outputs);
 
@@ -97,10 +110,20 @@ class EditorMidi {
   // the queue is full, the time is more than kMaxAhead away, or `port` is
   // beyond outputs(). What ends a note or lifts the pedal is not refused for
   // its time, it comes earlier: the note would never end. A `port` from 1 on
-  // sends them to that output only.
+  // sends them to that output only. A `source` below kSources plays that output
+  // by its rules, one beyond is refused; without a port it does not count.
   bool play(const std::vector<uint8_t>& bytes, std::optional<int64_t> at,
             bool hostOnly, int64_t position, double sampleRate,
-            uint32_t port = 0);
+            uint32_t port = 0, std::optional<uint32_t> source = std::nullopt);
+
+  // ...........................................................................
+  // [non-realtime] Says on which channels of the output `port` a note on of a
+  // tone that sounds strikes it again, bit n for MIDI channel n + 1; on the
+  // others it is dropped. It holds for what is played afterwards at once and for
+  // what sounds afterwards, until the editor goes; without it every channel
+  // strikes again. False for an output the instance does not have, and when the
+  // queue is full.
+  bool setRetrigger(uint32_t port, uint16_t channels);
 
   // ...........................................................................
   // [non-realtime] The editor goes: with the next block what waits is dropped
@@ -118,8 +141,10 @@ class EditorMidi {
     while (queue_->pop(entry)) {
       // The first message of a new editor: the old one is gone.
       if (entry.editor != editor_) end(entry.editor, emit);
-      if (!entry.timed) {
-        send(entry.message, 0, emit);
+      if (entry.isSwitch) {
+        merges_[entry.message.port - 1].retrigger = entry.channels;
+      } else if (!entry.timed) {
+        play(entry.message, 0, emit);
       } else if (entry.editor < released) {
         // It would only wait to be dropped below.
         forget();
@@ -138,7 +163,7 @@ class EditorMidi {
       forget();
       const int64_t offset = due.at - position;
       if (offset < 0) ++late;
-      send(due.message, offset > 0 ? static_cast<uint32_t>(offset) : 0, emit);
+      play(due.message, offset > 0 ? static_cast<uint32_t>(offset) : 0, emit);
     }
     if (late > 0) late_.fetch_add(late, std::memory_order_relaxed);
   }
@@ -152,6 +177,15 @@ class EditorMidi {
     uint32_t editor = 0;
     // The order of arrival among those of one time.
     uint64_t arrival = 0;
+    // Sets the channels that strike again at the output of `message`.
+    bool isSwitch = false;
+    uint16_t channels = 0;
+  };
+
+  // What several sources play at one further output.
+  struct Merge {
+    aud::NoteMergeRules rules;
+    uint32_t retrigger = kEveryChannel;
   };
 
   // The ways a note sounds on: the graph, the first output alone, then each
@@ -159,6 +193,7 @@ class EditorMidi {
   static constexpr size_t kKeys = 16 * 128;
   static constexpr size_t kWordsPerWay = kKeys / 64;
   static constexpr uint8_t kSustain = 64;
+  static constexpr uint16_t kEveryChannel = 0xFFFF;
 
   static size_t way(const EditorMidiMessage& m) {
     return m.port > 0 ? 1 + m.port : (m.hostOnly ? 1 : 0);
@@ -176,6 +211,28 @@ class EditorMidi {
   // Whether `a` is due before `b`.
   static bool earlier(const Entry& a, const Entry& b) {
     return a.at < b.at || (a.at == b.at && a.arrival < b.arrival);
+  }
+
+  // Sends a message, by the rules of its output if it names a source.
+  template <class Emit>
+  void play(const EditorMidiMessage& message, uint32_t offset, Emit& emit) {
+    if (message.port == 0 || !message.source) {
+      send(message, offset, emit);
+      return;
+    }
+    Merge& merge = merges_[message.port - 1];
+    const uint32_t word =
+        aud_ump_midi1_word(0, message.status, message.data1, message.data2);
+    const bool taken = merge.rules.take(
+        *message.source, &word, merge.retrigger,
+        [&](const uint32_t* words, uint32_t) {
+          EditorMidiMessage left = message;
+          left.status = static_cast<uint8_t>(words[0] >> 16);
+          left.data1 = static_cast<uint8_t>(aud_ump_midi1_data1(words[0]));
+          left.data2 = static_cast<uint8_t>(aud_ump_midi1_data2(words[0]));
+          send(left, offset, emit);
+        });
+    if (!taken) refused_.fetch_add(1, std::memory_order_relaxed);
   }
 
   template <class Emit>
@@ -211,6 +268,11 @@ class EditorMidi {
         emit(up, 0u);
       }
     }
+    // What the sources held has ended above, from what left the outputs.
+    for (uint32_t port = 0; port < outputs_; ++port) {
+      merges_[port].rules.clear();
+      merges_[port].retrigger = kEveryChannel;
+    }
     editor_ = next;
   }
 
@@ -238,6 +300,8 @@ class EditorMidi {
   uint32_t editor_ = 0;
   std::unique_ptr<uint64_t[]> held_;
   std::unique_ptr<uint16_t[]> sustained_;
+  // The rules of each further output.
+  std::unique_ptr<Merge[]> merges_;
 };
 
 }  // namespace aud_plugin

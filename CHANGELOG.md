@@ -5,6 +5,7 @@
 ### Changed
 
 - Let an editor play every input of a node ahead of time
+- Merge what several sources play at a MIDI output
 
 ## 1.4.0 - 2026-12-30
 

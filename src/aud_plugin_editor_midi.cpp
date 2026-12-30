@@ -47,18 +47,20 @@ void EditorMidi::allocate(uint32_t outputs) {
   waiting_ = std::make_unique<Entry[]>(capacity_);
   held_ = std::make_unique<uint64_t[]>(ways_ * kWordsPerWay);
   sustained_ = std::make_unique<uint16_t[]>(ways_);
+  merges_ = std::make_unique<Merge[]>(outputs);
   numWaiting_ = 0;
 }
 
 // .............................................................................
 bool EditorMidi::play(const std::vector<uint8_t>& bytes,
                       std::optional<int64_t> at, bool hostOnly,
-                      int64_t position, double sampleRate, uint32_t port) {
+                      int64_t position, double sampleRate, uint32_t port,
+                      std::optional<uint32_t> source) {
   const double latest = static_cast<double>(position) + kMaxAhead * sampleRate;
   const bool isTooFar = at && static_cast<double>(*at) > latest;
   uint64_t refused = 0;
-  // An output the instance does not have.
-  if (port > outputs_) {
+  // An output the instance does not have, or a source it does not tell apart.
+  if (port > outputs_ || (port > 0 && source && *source >= kSources)) {
     for (size_t i = 0; i < bytes.size(); ++i) {
       const uint32_t count = midiDataBytes(bytes[i]);
       if (count == 0) continue;
@@ -84,6 +86,7 @@ bool EditorMidi::play(const std::vector<uint8_t>& bytes,
     entry.message.data2 = count == 2 ? bytes[i + 2] & 0x7F : 0;
     entry.message.hostOnly = hostOnly || port > 0;
     entry.message.port = port;
+    if (port > 0 && source) entry.message.source = static_cast<uint8_t>(*source);
     entry.timed = at.has_value();
     entry.at = at.value_or(0);
     entry.editor = released_.load(std::memory_order_relaxed);
@@ -109,6 +112,17 @@ bool EditorMidi::play(const std::vector<uint8_t>& bytes,
   }
   if (refused > 0) refused_.fetch_add(refused, std::memory_order_relaxed);
   return refused == 0;
+}
+
+// .............................................................................
+bool EditorMidi::setRetrigger(uint32_t port, uint16_t channels) {
+  if (port == 0 || port > outputs_) return false;
+  Entry entry;
+  entry.isSwitch = true;
+  entry.channels = channels;
+  entry.message.port = port;
+  entry.editor = released_.load(std::memory_order_relaxed);
+  return queue_->push(entry);
 }
 
 // .............................................................................

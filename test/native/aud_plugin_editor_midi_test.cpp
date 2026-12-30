@@ -37,6 +37,14 @@ struct Player {
     return midi.play(bytes, at, hostOnly, position, kRate, port);
   }
 
+  // Plays the key 60 at an output for a source.
+  bool merge(uint32_t port, uint32_t source, bool isOn, uint8_t velocity,
+             std::optional<int64_t> at = std::nullopt) {
+    const uint8_t status = isOn ? 0x90 : 0x80;
+    return midi.play({status, 60, velocity}, at, false, position, kRate, port,
+                     source);
+  }
+
   std::vector<std::string> block(uint32_t frames) {
     std::vector<std::string> heard;
     midi.take(position, frames, [&](const EditorMidiMessage& m, uint32_t offset) {
@@ -293,6 +301,121 @@ int main() {
       expectEqual(p.block(64), Heard({"64:80 60h p2", "64:90 62h p2"}));
       p.midi.release();
       expectEqual(p.block(64), Heard({"128:80 62h p2"}));
+    });
+  });
+
+  group("the sources of an output", [] {
+    test("play one tone once, with times", [] {
+      for (const uint32_t frames : {64u, 1000u}) {
+        Player p;
+        p.midi.prepare(3);
+        expectEqual(p.midi.setRetrigger(2, 0), true);
+        for (const uint32_t port : {2u, 3u}) {
+          // Sent in the reverse order of their times.
+          p.merge(port, 63, false, 1, 1700);
+          p.merge(port, 0, false, 2, 1500);
+          p.merge(port, 63, true, 90, 1200);
+          p.merge(port, 0, true, 100, 1000);
+        }
+        expectEqual(p.until(3000, frames),
+                    Heard({"1000:90 60h p2", "1000:90 60h p3", "1200:80 60h p3",
+                           "1200:90 60h p3", "1700:80 60h p2", "1700:80 60h p3"}));
+      }
+    });
+    test("play one tone once, at once", [] {
+      Player p;
+      p.midi.prepare(2);
+      p.midi.setRetrigger(1, 0xFFFE);
+      p.merge(1, 0, true, 100);
+      p.merge(1, 1, true, 90);
+      // A note off of who holds nothing.
+      p.merge(1, 2, false, 1);
+      p.merge(1, 0, false, 2);
+      expectEqual(p.block(64), Heard({"0:90 60h p1"}));
+      // The same tone at the other output is counted apart.
+      p.merge(2, 0, true, 100);
+      p.merge(2, 0, false, 3);
+      p.merge(1, 1, false, 4);
+      expectEqual(p.block(64), Heard({"64:90 60h p2", "64:80 60h p2", "64:80 60h p1"}));
+    });
+    test("leave a message without a source as it is", [] {
+      Player p;
+      p.midi.prepare(1);
+      p.midi.setRetrigger(1, 0);
+      p.merge(1, 0, true, 100);
+      p.play({0x90, 60, 80, 0x80, 60, 0}, std::nullopt, false, 1);
+      p.merge(1, 1, true, 90);
+      p.merge(1, 0, false, 0);
+      p.merge(1, 1, false, 0);
+      expectEqual(p.block(64), Heard({"0:90 60h p1", "0:90 60h p1", "0:80 60h p1",
+                                      "0:80 60h p1"}));
+      // Without an output a source does not count.
+      p.merge(0, 0, true, 100);
+      p.merge(0, 1, true, 100);
+      expectEqual(p.block(64), Heard({"64:90 60", "64:90 60"}));
+    });
+    test("end their channel together, and let the rest pass", [] {
+      Player p;
+      p.midi.prepare(1);
+      p.merge(1, 0, true, 100);
+      p.merge(1, 1, true, 100);
+      p.midi.play({0xB0, 64, 127, 0xB0, 123, 0, 0xE0, 1, 2}, std::nullopt, false, 0,
+                  kRate, 1, 5);
+      expectEqual(p.block(64),
+                  Heard({"0:90 60h p1", "0:80 60h p1", "0:90 60h p1", "0:b0 64h p1",
+                         "0:80 60h p1", "0:b0 123h p1", "0:e0 1h p1"}));
+    });
+    test("are refused beyond those there are", [] {
+      Player p;
+      p.midi.prepare(1);
+      expectEqual(p.merge(1, EditorMidi::kSources, true, 100), false);
+      expectEqual(p.midi.setRetrigger(0, 0), false);
+      expectEqual(p.midi.setRetrigger(2, 0), false);
+      expectEqual(p.midi.refused(), uint64_t{1});
+      // More tones than an output keeps: the note on is not played.
+      for (uint32_t source = 0; source < 3; ++source) {
+        for (int key = 0; key < 128; ++key) {
+          p.midi.play({0x90, static_cast<uint8_t>(key), 100}, std::nullopt, false, 0,
+                      kRate, 1, source);
+        }
+      }
+      p.midi.setRetrigger(1, 0);
+      expectEqual(p.block(64).size(), size_t{128 + 2 * 128});
+      expectEqual(p.midi.refused(), uint64_t{1 + 128});
+    });
+    test("leave nothing on when the editor goes, and nothing behind", [] {
+      Player p;
+      p.midi.prepare(2);
+      p.midi.setRetrigger(1, 0);
+      for (const uint32_t port : {1u, 2u}) {
+        p.merge(port, 0, true, 100);
+        p.merge(port, 1, true, 100);
+        p.merge(port, 2, true, 100, 90);
+      }
+      expectEqual(p.block(64).size(), size_t{4});
+      p.midi.release();
+      expectEqual(p.block(64), Heard({"64:80 60h p1", "64:80 60h p2"}));
+      // The next editor begins anew: nothing is held, and every channel strikes
+      // again.
+      p.merge(1, 7, true, 100);
+      p.merge(1, 8, true, 100);
+      p.merge(1, 7, false, 0);
+      p.merge(1, 8, false, 0);
+      expectEqual(p.block(64), Heard({"128:90 60h p1", "128:80 60h p1",
+                                      "128:90 60h p1", "128:80 60h p1"}));
+    });
+    test("follow the switch from where it was sent on", [] {
+      Player p;
+      p.midi.prepare(1);
+      p.merge(1, 0, true, 1);
+      p.merge(1, 1, true, 2);
+      p.midi.setRetrigger(1, 0);
+      p.merge(1, 2, true, 3);
+      p.midi.setRetrigger(1, 1);
+      p.merge(1, 3, true, 4);
+      expectEqual(p.block(64),
+                  Heard({"0:90 60h p1", "0:80 60h p1", "0:90 60h p1", "0:80 60h p1",
+                         "0:90 60h p1"}));
     });
   });
 
