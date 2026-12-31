@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- Let the test of the second input pass on Windows
+
+Let the message wake the test instead of looking for it
+Notice a second input that does not wake the control thread
+
 ## 1.6.0 - 2026-12-30
 
 ### Changed
@@ -86,6 +95,7 @@
 - Add the blog post of this change, in English and German
 
 - Bring the README to the README template, in English and German
+
 
 ## 0.1.0 - 2026-10-26
 
