@@ -5,9 +5,7 @@
 ### Changed
 
 - Let the test of the second input pass on Windows
-
-Let the message wake the test instead of looking for it
-Notice a second input that does not wake the control thread
+- Describe the test that a message wakes
 
 ## 1.6.0 - 2026-12-30
 
