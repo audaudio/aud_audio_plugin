@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.6.1 - 2026-12-31
+
+### Changed
+
+- Let the test of the second input pass on Windows
+- Describe the test that a message wakes
+
 ## 1.6.0 - 2026-12-30
 
 ### Changed

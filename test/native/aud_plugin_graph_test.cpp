@@ -15,6 +15,7 @@
 #include <filesystem>
 #include <fstream>
 #include <cmath>
+#include <condition_variable>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -111,6 +112,7 @@ struct Editor {
           aud::parseJson(text.data(), text.size(), &read, nullptr);
           std::lock_guard<std::mutex> lock(mutex);
           heard.push_back(std::move(read));
+          arrived.notify_all();
         }) {}
 
   void send(const std::string& text) {
@@ -153,7 +155,16 @@ struct Editor {
     return heard.size();
   }
 
+  // Waits until `messages` have arrived, two seconds at most. The message
+  // itself wakes it: a sleep between two looks takes up to 16 ms on Windows.
+  void await(size_t messages) {
+    std::unique_lock<std::mutex> lock(mutex);
+    arrived.wait_for(lock, std::chrono::seconds(2),
+                     [&] { return heard.size() >= messages; });
+  }
+
   std::mutex mutex;
+  std::condition_variable arrived;
   std::vector<Json> heard;
   GraphSession session;
 };
@@ -1202,23 +1213,19 @@ int main() {
       note.bytes[2] = 100;
       note.size = 3;
       std::vector<double> waits;
+      // Each note follows the last one at once, when the control thread has
+      // just gone to sleep: one that does not wake it waits for 10 ms.
       for (size_t i = 1; i <= 21; ++i) {
         const auto start = std::chrono::steady_clock::now();
-        const auto passed = [&] {
-          return std::chrono::duration<double, std::milli>(
-                     std::chrono::steady_clock::now() - start)
-              .count();
-        };
         opened.engine.pushRemote(note);
         opened.engine.publishRemote();
-        while (editor.count() < i && passed() < 2000) {
-          std::this_thread::sleep_for(std::chrono::microseconds(100));
-        }
-        waits.push_back(passed());
-        std::this_thread::sleep_for(std::chrono::milliseconds(3));
+        editor.await(i);
+        waits.push_back(std::chrono::duration<double, std::milli>(
+                            std::chrono::steady_clock::now() - start)
+                            .count());
       }
       std::sort(waits.begin(), waits.end());
-      // In the round of the notifications it were 16 ms.
+      // In the round of the notifications it were 33 ms.
       expectEqual(waits[10] < 8, true);
     });
   });
