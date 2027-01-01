@@ -39,15 +39,16 @@ constexpr float kLevel = 0.25f;
 const char* const kDocument =
     R"({"schema": 1, "inputChannels": [2], "outputChannels": [2]})";
 
-// An instance whose host sends a constant level, and its editor.
+// An instance whose host sends a constant level into each of its inputs, half as
+// much into one as into the one before it, and its editor.
 struct Instance {
-  Instance()
-      : session(std::make_unique<GraphSession>(engine, [this](Json message) {
+  explicit Instance(uint32_t count = 1)
+      : numInputs(count), session(std::make_unique<GraphSession>(engine, [this](Json message) {
           std::lock_guard<std::mutex> lock(mutex);
           heard.push_back(std::move(message));
         })) {
     std::string error;
-    if (!engine.open(kDocument, "", 48000, kFrames, &error, 1) ||
+    if (!engine.open(kDocument, "", 48000, kFrames, &error, count) ||
         !engine.setActive(true)) {
       aud_plugin_test::fail("open: " + error, __FILE__, __LINE__);
     }
@@ -69,12 +70,16 @@ struct Instance {
 
   // Returns the level of the last block.
   float render(int blocks) {
-    std::vector<float> in(kFrames, kLevel), left(kFrames), right(kFrames);
-    const float* inputs[] = {in.data(), in.data()};
+    std::vector<std::vector<float>> in;
+    for (uint32_t b = 0; b < numInputs; ++b) in.emplace_back(kFrames, levelOf(b));
+    std::vector<const float*> inputs;
+    for (const auto& channel : in) inputs.insert(inputs.end(), 2, channel.data());
+    std::vector<float> left(kFrames), right(kFrames);
     float* outputs[] = {left.data(), right.data()};
     for (int i = 0; i < blocks; ++i) {
       EngineBlock block;
-      block.inputs = inputs;
+      block.inputs = inputs.data();
+      block.numInputs = numInputs;
       block.outputs = outputs;
       block.channels = 2;
       block.frames = kFrames;
@@ -121,6 +126,10 @@ struct Instance {
     return {};
   }
 
+  // The level at the input `b`, from 0.
+  static float levelOf(uint32_t b) { return std::ldexp(kLevel, -static_cast<int>(b)); }
+
+  const uint32_t numInputs;
   std::mutex mutex;
   std::vector<Json> heard;
   Engine engine;
@@ -195,6 +204,52 @@ int main() {
       stream.read(begin, 4);
       expectEqual(std::string(begin), std::string("fLaC"));
       stream.close();
+      std::filesystem::remove_all(folder);
+    });
+  });
+
+  group("the recorder", [] {
+    test("writes several inputs in one take, a file each", [] {
+      const std::filesystem::path folder =
+          std::filesystem::temp_directory_path() / "aud_plugin_recorder_inputs";
+      std::filesystem::remove_all(folder);
+      std::filesystem::create_directories(folder);
+      const uint32_t inputs[] = {2, 4, 15};  // 3, 5 and 16
+      const auto fileOf = [&](uint32_t bus) {
+        return folder / (std::to_string(inputs[bus] + 1) + ".flac");
+      };
+      std::string files;
+      std::string connections;
+      for (uint32_t bus = 0; bus < 3; ++bus) {
+        files += (bus == 0 ? "" : "\\n") + fileOf(bus).generic_string();
+        connections += R"(, {"op": "connect", "from": "graph", "fromBus": )" +
+                       std::to_string(inputs[bus]) + R"(, "to": "take", "toBus": )" +
+                       std::to_string(bus) + "}";
+      }
+      {
+        Instance instance(16);
+        instance.send(R"({"kind": "open"})");
+        instance.send(R"({"kind": "edit", "id": 1, "edits": [
+            {"op": "create", "node": {"id": "take", "type": "aud.file.recorder",
+             "inputChannels": [2, 2, 2, 1, 1, 1, 1, 1]}})" + connections + "]}");
+        instance.render(4);
+        instance.send(R"({"kind": "edit", "id": 2, "edits": [
+            {"op": "string", "node": "take", "key": "files", "value": ")" + files +
+                      R"("}]})");
+        const int64_t start = instance.engine.samplePosition() + 1000;
+        instance.tell("/record", R"({"h": )" + std::to_string(start) +
+                                     R"(}, {"h": 0}, {"h": 0})");
+        instance.tell("/stop", R"({"h": )" + std::to_string(start + 4800) + "}");
+        const std::vector<double> finished = instance.next("/finished");
+        expectEqual(finished.size(), size_t(4));
+        expectNear(finished[0], double(start), 0);
+        expectNear(finished[1], 4800, 0);
+        for (uint32_t bus = 0; bus < 3; ++bus) {
+          expectNear(instance.next("/bus" + std::to_string(bus))[0],
+                     Instance::levelOf(inputs[bus]), 1e-7);
+          expectEqual(std::filesystem::exists(fileOf(bus)), true);
+        }
+      }
       std::filesystem::remove_all(folder);
     });
   });

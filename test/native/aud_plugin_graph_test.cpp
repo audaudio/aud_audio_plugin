@@ -11,6 +11,7 @@
 #include "aud_plugin_graph.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
@@ -153,6 +154,15 @@ struct Editor {
   size_t count() {
     std::lock_guard<std::mutex> lock(mutex);
     return heard.size();
+  }
+
+  // Whether a document waits that nobody asked for: the graph is another one.
+  bool heardDocument() {
+    std::lock_guard<std::mutex> lock(mutex);
+    return std::any_of(heard.begin(), heard.end(), [](const Json& message) {
+      const Json* kind = message.find("kind");
+      return kind != nullptr && kind->string == "document";
+    });
   }
 
   // Waits until `messages` have arrived, two seconds at most. The message
@@ -1067,6 +1077,226 @@ int main() {
     });
   });
 
+  group("sixteen inputs", [] {
+    // An instance whose graph lets the input buses `listened` through. The level of
+    // input b, from 0, is a power of two of its own, so that a sum tells which of them
+    // arrived: 2^-b at the left and the negative of it at the right.
+    struct Inputs {
+      explicit Inputs(const std::vector<int>& listened,
+                      const std::string& channels = R"([2, 2, 2, 2, 2, 2, 2, 2,
+                                                       2, 2, 2, 2, 2, 2, 2, 2])") {
+        std::string connections;
+        for (const int bus : listened) {
+          connections += (connections.empty() ? "" : ", ") +
+                         (R"({"from": "graph", "fromBus": )" + std::to_string(bus) +
+                          R"(, "to": "graph"})");
+        }
+        std::string error;
+        if (!engine.open(R"({"schema": 1, "inputChannels": )" + channels +
+                             R"(, "outputChannels": [2], "nodes": [],
+                                 "connections": [)" + connections + "]}",
+                         "", 48000, kFrames, &error, kMaxAudioInputs) ||
+            !engine.setActive(true)) {
+          aud_plugin_test::fail("open: " + error, __FILE__, __LINE__);
+        }
+        for (uint32_t c = 0; c < 2 * kMaxAudioInputs; ++c) {
+          const float level = std::ldexp(1.0f, -static_cast<int>(c / 2));
+          samples.emplace_back(kFrames, c % 2 == 0 ? level : -level);
+        }
+        for (const auto& channel : samples) inputs.push_back(channel.data());
+      }
+
+      // The level at the left, or at the right, behind the fade of the start.
+      float render(uint32_t numInputs, size_t channel = 0) {
+        std::vector<float> out[2] = {std::vector<float>(kFrames),
+                                     std::vector<float>(kFrames)};
+        float* outputs[] = {out[0].data(), out[1].data()};
+        for (int i = 0; i < 8; ++i) {
+          EngineBlock block;
+          block.inputs = inputs.data();
+          block.numInputs = numInputs;
+          block.outputs = outputs;
+          block.channels = 2;
+          block.frames = kFrames;
+          engine.render(block);
+        }
+        return out[channel][kFrames - 1];
+      }
+
+      Engine engine;
+      std::vector<std::vector<float>> samples;
+      std::vector<const float*> inputs;
+    };
+    const std::vector<int> all = {0, 1, 2,  3,  4,  5,  6,  7,
+                                  8, 9, 10, 11, 12, 13, 14, 15};
+    // The sum of the levels of the inputs `first` to `last`, from 0.
+    const auto sum = [](int first, int last) {
+      double level = 0;
+      for (int b = first; b <= last; ++b) level += std::ldexp(1.0, -b);
+      return level;
+    };
+
+    test("are the input buses of the graph, each with its number", [=] {
+      for (const int bus : all) {
+        Inputs opened({bus});
+        const double level = std::ldexp(1.0, -bus);
+        expectNear(opened.render(kMaxAudioInputs, 0), level, 1e-7);
+        expectNear(opened.render(kMaxAudioInputs, 1), -level, 1e-7);
+      }
+      expectNear(Inputs(all).render(kMaxAudioInputs), sum(0, 15), 1e-6);
+    });
+
+    test("are silence where the host brings nothing", [=] {
+      Inputs opened(all);
+      // Fewer inputs than the plugin has.
+      expectNear(opened.render(3), sum(0, 2), 1e-6);
+      expectNear(opened.render(0), 0, 1e-7);
+      // An input without buffers, and one with a single channel.
+      opened.inputs[2 * 4] = opened.inputs[2 * 4 + 1] = nullptr;
+      opened.inputs[2 * 6] = nullptr;
+      expectNear(opened.render(kMaxAudioInputs, 0),
+                 sum(0, 15) - std::ldexp(1.0, -4) - std::ldexp(1.0, -6), 1e-6);
+      expectNear(opened.render(kMaxAudioInputs, 1), std::ldexp(1.0, -4) - sum(0, 15),
+                 1e-6);
+      // Also after the host chose another length of its blocks and came back.
+      expectEqual(opened.engine.prepare(96000, kFrames / 2), true);
+      expectEqual(opened.engine.prepare(48000, kFrames), true);
+      expectNear(opened.render(2), sum(0, 1), 1e-6);
+    });
+
+    test("are there behind a document with the first ones only", [=] {
+      Inputs opened({0}, "[2]");
+      expectNear(opened.render(kMaxAudioInputs), 1, 1e-7);
+      Editor editor(opened.engine);
+      editor.send(R"({"kind": "open"})");
+      const Json document = editor.next("document");
+      expectEqual(document.find("document")->find("inputChannels")->array.size(),
+                  size_t(16));
+      editor.edit(1, R"({"op": "connect", "from": "graph", "fromBus": 15,
+                         "to": "graph"})");
+      expectEqual(editor.next("result").find("code") == nullptr, true);
+      expectNear(opened.render(kMaxAudioInputs), 1 + std::ldexp(1.0, -15), 1e-7);
+    });
+
+    test("are no more than sixteen", [] {
+      Engine engine;
+      std::string error;
+      expectEqual(engine.open(kDocument, "", 48000, kFrames, &error,
+                              kMaxAudioInputs + 1),
+                  false);
+      expectEqual(error, std::string("too many inputs"));
+    });
+
+    test("load a project with fewer inputs, once", [=] {
+      // A plugin with one input, whose editor halves it with a mixer.
+      std::string saved;
+      {
+        Engine engine;
+        std::string error;
+        expectEqual(engine.open(R"({"schema": 1, "inputChannels": [2],
+                                    "outputChannels": [2]})",
+                                "", 48000, kFrames, &error, 1),
+                    true);
+        Editor editor(engine);
+        editor.edit(1, R"({"op": "create", "node": {"id": "half",
+            "type": "aud.graph.mixer", "inputChannels": [2, 2, 2, 2, 2, 2, 2, 2],
+            "outputChannels": [2], "preset": {"schema": 1, "type":
+            "aud.graph.mixer", "params": {"master": 0.5}}}},
+            {"op": "connect", "from": "graph", "to": "half"},
+            {"op": "connect", "from": "half", "to": "graph"})");
+        expectEqual(editor.next("result").find("code") == nullptr, true);
+        ShellState state;
+        state.document = engine.editedGraph();
+        ShellState read;
+        expectEqual(decodeState(encodeState(state), &read, &error), true);
+        saved = read.document;
+      }
+      Json document;
+      aud::parseJson(saved.data(), saved.size(), &document, nullptr);
+      expectEqual(document.find("inputChannels")->array.size(), size_t(1));
+
+      Inputs opened({});
+      expectNear(opened.render(kMaxAudioInputs), 0, 1e-7);
+      Editor editor(opened.engine);
+      editor.send(R"({"kind": "open"})");
+      editor.next("document");
+      std::string error;
+      expectEqual(opened.engine.restoreGraph(saved, &error), true);
+      expectEqual(error, std::string());
+      editor.next("document");
+      // The values of a parameter make no other revision.
+      editor.edit(2, param("half", "master", 0.5));
+      const double revision = numberOf(editor.next("result"), "revision");
+      // The audio of input 1 is where it was, and of no other.
+      expectNear(opened.render(kMaxAudioInputs), 0.5, 1e-6);
+      // Restored again while it plays, it changes nothing: nobody hears of another
+      // graph, and the revision is that of before.
+      expectEqual(opened.engine.restoreGraph(saved, &error), true);
+      expectEqual(editor.heardDocument(), false);
+      editor.edit(2, param("half", "master", 0.5));
+      expectEqual(numberOf(editor.next("result"), "revision"), revision);
+      // What is saved now names all inputs, and is no other document either.
+      const std::string again = opened.engine.editedGraph();
+      aud::parseJson(again.data(), again.size(), &document, nullptr);
+      expectEqual(document.find("inputChannels")->array.size(), size_t(16));
+      for (const std::string& same : {again, saved}) {
+        expectEqual(opened.engine.restoreGraph(same, &error), true);
+        expectEqual(editor.heardDocument(), false);
+        editor.edit(3, param("half", "master", 0.5));
+        expectEqual(numberOf(editor.next("result"), "revision"), revision);
+      }
+      expectNear(opened.render(kMaxAudioInputs), 0.5, 1e-6);
+    });
+
+    test("are heard of by an editor that watches them", [] {
+      Opened opened;
+      Editor editor(opened.engine);
+      Editor deaf(opened.engine);
+      std::atomic<uint32_t> on{0};
+      // The lists the editor heard for `ms` milliseconds, each as a text.
+      const auto heard = [&](int ms) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(ms));
+        std::vector<std::string> lists;
+        std::lock_guard<std::mutex> lock(editor.mutex);
+        for (const Json& message : editor.heard) {
+          if (textOf(message, "type") != "audioInputs") continue;
+          std::string text;
+          for (const Json& input : message.find("on")->array) {
+            text += std::to_string(static_cast<int>(input.number)) + " ";
+          }
+          lists.push_back(text);
+        }
+        editor.heard.clear();
+        return lists;
+      };
+      using Lists = std::vector<std::string>;
+      expectEqual(heard(100) == Lists(), true);
+      // The state once, also when nothing is on; nothing renders meanwhile, and no
+      // count of the MIDI changes.
+      editor.session.watchInputs(&on);
+      expectEqual(heard(300) == Lists({""}), true);
+      on = 1u << 1 | 1u << 4;
+      expectEqual(heard(300) == Lists({"2 5 "}), true);
+      // Sixteen switches in a row.
+      for (uint32_t b = 0; b < 16; ++b) on |= 1u << b;
+      const Lists lists = heard(400);
+      expectEqual(lists.size() == 1 || lists.size() == 2, true);
+      expectEqual(lists.empty() ? std::string() : lists.back(),
+                  std::string("1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 "));
+      // Beside the counts of the MIDI, which have a time of their own.
+      EditorMidi midi;
+      editor.session.watchMidi(&midi);
+      midi.play({0x90, 60, 100}, 48000 * 60, false, 0, 48000);
+      on = 1;
+      expectEqual(heard(300) == Lists({"1 "}), true);
+      editor.session.watchInputs(nullptr);
+      opened.engine.run([] {});
+      on = 3;
+      expectEqual(heard(200) == Lists(), true);
+      expectEqual(deaf.count(), size_t(0));
+    });
+  });
+
   group("transport", [] {
     test("reaches an editor that hears it", [] {
       Opened opened;
@@ -1445,10 +1675,10 @@ int main() {
       played.play(0x90, 60, played.port(3) + played.at(start + 700));
       played.play(0x90, 62, played.port(7) + played.at(start + 30));
       played.play(0x90, 64);
-      // One that is late plays at once.
+      // One that is late plays at once, before one without a time.
       played.play(0x90, 65, played.port(1) + played.at(start - 99));
-      expectEqual(played.hear(3) == All({{start, 0, on(64)},
-                                         {start, 1, on(65)},
+      expectEqual(played.hear(3) == All({{start, 1, on(65)},
+                                         {start, 0, on(64)},
                                          {start + 30, 7, on(62)},
                                          {start + 700, 3, on(60)}}),
                   true);

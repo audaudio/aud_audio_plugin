@@ -260,6 +260,8 @@ void main() {
         mergesSources: true,
         hasRemoteInput: true,
         editorStays: true,
+        audioInputs: 16,
+        audioInputsOn: [1, 16],
       ),
       {
         'type': 'welcome',
@@ -277,6 +279,8 @@ void main() {
         'mergesSources': true,
         'hasRemoteInput': true,
         'editorStays': true,
+        'audioInputs': 16,
+        'audioInputsOn': [1, 16],
       },
     ),
     (
@@ -339,6 +343,14 @@ void main() {
         'refused': 2,
         'late': 1,
         'remoteLost': 3,
+      },
+    ),
+    (
+      const AudShellAudioInputs([2, 5], instance: 3),
+      {
+        'type': 'audioInputs',
+        'instance': 3,
+        'on': [2, 5],
       },
     ),
     (const AudShellClose(), {'type': 'close'}),
@@ -446,7 +458,7 @@ void main() {
   });
 
   group('AudShellWelcome.fromJson(json) of a plugin before version 5', () {
-    test('names no ports, no remote input and no editor that stays', () {
+    test('names no ports, no inputs and no editor that stays', () {
       final welcome = AudShellWelcome.fromJson({
         'type': 'welcome',
         'name': 'old',
@@ -460,6 +472,8 @@ void main() {
       expect(welcome.mergesSources, isFalse);
       expect(welcome.hasRemoteInput, isFalse);
       expect(welcome.editorStays, isFalse);
+      expect(welcome.audioInputs, 0);
+      expect(welcome.audioInputsOn, isEmpty);
     });
   });
 
@@ -469,6 +483,14 @@ void main() {
       expect(status.refused, 0);
       expect(status.late, 0);
       expect(status.remoteLost, 0);
+    });
+  });
+
+  group('AudShellAudioInputs.fromJson(json)', () {
+    test('has no input on without a list', () {
+      final message = AudShellAudioInputs.fromJson({'type': 'audioInputs'});
+      expect(message.on, isEmpty);
+      expect(message.instance, 0);
     });
   });
 

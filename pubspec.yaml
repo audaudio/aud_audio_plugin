@@ -1,6 +1,6 @@
 name: aud_audio_plugin
 description: "Format-agnostic core of the plugin shells of the Audanika Audio Engine: engine over the headless host, plugin configuration, presets, state, MIDI and transport."
-version: 1.8.0
+version: 1.9.0
 publish_to: none
 homepage: https://github.com/audaudio/aud_audio_plugin
 repository: https://github.com/audaudio/aud_audio_plugin
@@ -19,7 +19,7 @@ dependencies:
     git:
       url: git@github.com:audaudio/aud_audio_graph.git
       tag_pattern: "{{version}}"
-    version: ^1.7.0
+    version: ^1.8.0
 dev_dependencies:
   # The node packages with a recipe in scripts/plugin-build.js, which
   # scripts/test-native.js compiles and links.

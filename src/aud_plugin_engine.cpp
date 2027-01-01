@@ -7,6 +7,7 @@
 #include "aud_plugin_engine.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -63,18 +64,6 @@ constexpr double kRampSeconds = 0.005;
 
 float clamp(const EngineParam& param, float value) {
   return std::min(param.max, std::max(param.min, value));
-}
-
-// A document without what only its layout says: a shell keeps it in a state,
-// which writes it in another one.
-std::string compact(const std::string& document) {
-  aud::Json json;
-  if (!aud::parseJson(document.data(), document.size(), &json, nullptr)) {
-    return document;
-  }
-  std::string text;
-  aud::writeJson(json, 0, &text);
-  return text;
 }
 
 // The ids of the nodes of a document.
@@ -156,6 +145,10 @@ bool Engine::open(const std::string& document, const std::string& baseDirectory,
                   uint32_t inputs) {
   bool ok = false;
   run([&] {
+    if (inputs > kMaxAudioInputs) {
+      if (error != nullptr) *error = "too many inputs";
+      return;
+    }
     const std::vector<uint32_t> inputChannels(inputs, 2);
     const uint32_t outputChannels[] = {2};
     AudGraphConfig config{};
@@ -191,6 +184,7 @@ bool Engine::open(const std::string& document, const std::string& baseDirectory,
     openedDocument_ = document;
     openedNodes_ = nodesOf(document);
     inputs_ = inputs;
+    silence_.assign(maxFrames, 0.0f);
     collectParams();
   });
   if (ok) rtHost_.store(host_, std::memory_order_release);
@@ -227,6 +221,7 @@ bool Engine::prepare(double sampleRate, uint32_t maxFrames) {
     const bool running = aud_graph_state(graph_) == AUD_GRAPH_RUNNING;
     if (running) aud_graph_stop(graph_);
     ok = aud_graph_prepare(graph_, sampleRate, maxFrames) == AUD_OK;
+    if (ok) silence_.assign(maxFrames, 0.0f);
     sampleRate_.store(sampleRate, std::memory_order_relaxed);
     rampFrames_ = static_cast<uint32_t>(std::lround(sampleRate * kRampSeconds));
     if (running) aud_graph_start(graph_);
@@ -484,11 +479,21 @@ void Engine::render(const EngineBlock& block) AUD_PLUGIN_NONBLOCKING {
   request.frames = block.frames;
   request.num_output_buses = 1;
   request.outputs = &bus;
-  // Without an input the graph renders silence into its input bus.
-  AudAudioBus input{sizeof(AudAudioBus), 2, const_cast<float**>(block.inputs)};
+  // The graph takes all its inputs or none; without them it reads silence. It
+  // reads no more frames than it was prepared for and writes into no input, so
+  // one silence serves them all.
+  std::array<float*, 2 * kMaxAudioInputs> channels;
+  std::array<AudAudioBus, kMaxAudioInputs> inputs;
   if (inputs_ > 0 && block.inputs != nullptr) {
-    request.num_input_buses = 1;
-    request.inputs = &input;
+    for (uint32_t b = 0; b < inputs_; ++b) {
+      for (uint32_t c = 2 * b; c < 2 * b + 2; ++c) {
+        const float* channel = b < block.numInputs ? block.inputs[c] : nullptr;
+        channels[c] = const_cast<float*>(channel != nullptr ? channel : silence_.data());
+      }
+      inputs[b] = {sizeof(AudAudioBus), 2, &channels[2 * b]};
+    }
+    request.num_input_buses = inputs_;
+    request.inputs = inputs.data();
   }
   request.num_events = block.numEvents;
   request.events = block.events;
@@ -698,10 +703,29 @@ bool Engine::restoreGraph(const std::string& document, std::string* error,
   return ok;
 }
 
+// A document without what only its layout says: a shell keeps it in a state, which
+// writes it in another one. With all inputs of the graph, as the graph saves it
+// after it loaded one with fewer.
+std::string Engine::comparable(const std::string& document) const {
+  aud::Json json;
+  if (!aud::parseJson(document.data(), document.size(), &json, nullptr)) {
+    return document;
+  }
+  if (const aud::Json* named = json.find("inputChannels");
+      named != nullptr && named->isArray() && named->array.size() < inputs_) {
+    aud::Json channels = *named;
+    while (channels.array.size() < inputs_) channels.push(aud::Json::ofNumber(2));
+    json.set("inputChannels", std::move(channels));
+  }
+  std::string text;
+  aud::writeJson(json, 0, &text);
+  return text;
+}
+
 bool Engine::restoreOnControl(const std::string& document, std::string* error) {
   if (document.empty() && !isEdited_) return true;
   // A host that undoes a change of something else restores what plays.
-  if (!document.empty() && compact(document) == compact(editedGraph())) {
+  if (!document.empty() && comparable(document) == comparable(editedGraph())) {
     return true;
   }
   bool ok = true;

@@ -18,8 +18,11 @@ import 'package:aud_audio_graph/aud_audio_graph.dart';
 /// [AudShellWelcome.midiPorts] and [AudShellWelcome.hasRemoteInput],
 /// [AudShellPortNames], [AudShellMidi.port], [AudShellRemoteMidi] and
 /// [AudShellMidiStatus]. Version 6 adds an editor that stays without a view:
-/// [AudShellWelcome.editorStays] and [AudShellHidden].
-const int audShellProtocolVersion = 6;
+/// [AudShellWelcome.editorStays] and [AudShellHidden]. Version 7 tells which
+/// audio inputs an instance has and which of them the host has switched on:
+/// [AudShellWelcome.audioInputs], [AudShellWelcome.audioInputsOn] and
+/// [AudShellAudioInputs].
+const int audShellProtocolVersion = 7;
 
 // #############################################################################
 /// A message of the shell protocol between a plugin shell and its editor:
@@ -51,6 +54,7 @@ sealed class AudShellMessage {
         'portRetrigger' => AudShellPortRetrigger.fromJson(json),
         'remoteMidi' => AudShellRemoteMidi.fromJson(json),
         'midiStatus' => AudShellMidiStatus.fromJson(json),
+        'audioInputs' => AudShellAudioInputs.fromJson(json),
         'show' => AudShellShow(instance: _instance(json)),
         'hide' => AudShellHide(instance: _instance(json)),
         'hidden' => AudShellHidden(instance: _instance(json)),
@@ -77,6 +81,11 @@ int _int(Map<String, Object?> json, String key) => (json[key]! as num).toInt();
 
 double _double(Map<String, Object?> json, String key) =>
     (json[key]! as num).toDouble();
+
+List<int> _ints(Object? list) => [
+  for (final value in list as List<Object?>? ?? const [])
+    (value! as num).toInt(),
+];
 
 // #############################################################################
 /// The editor introduces itself with the token it was started with.
@@ -229,6 +238,8 @@ final class AudShellWelcome extends AudShellMessage {
     this.mergesSources = false,
     this.hasRemoteInput = false,
     this.editorStays = false,
+    this.audioInputs = 0,
+    this.audioInputsOn = const [],
   });
 
   /// A message from [toJson].
@@ -254,6 +265,8 @@ final class AudShellWelcome extends AudShellMessage {
         mergesSources: json['mergesSources'] == true,
         hasRemoteInput: json['hasRemoteInput'] == true,
         editorStays: json['editorStays'] == true,
+        audioInputs: (json['audioInputs'] as num?)?.toInt() ?? 0,
+        audioInputsOn: _ints(json['audioInputsOn']),
       );
 
   /// The MIDI outputs of the instance behind its first one (version 5): an
@@ -279,6 +292,16 @@ final class AudShellWelcome extends AudShellMessage {
   /// restores a state: its [settings] replace those the editor has. The
   /// connection ends with the instance.
   final bool editorStays;
+
+  /// The stereo audio inputs of the instance (version 7): input n, from 1, is
+  /// the input bus n - 1 of the graph, so a connection from
+  /// [AudGraphDocument.graphId] names it by [AudGraphConnection.fromBus]. 0 for
+  /// none, and for a plugin of an older version, whose graph alone tells.
+  final int audioInputs;
+
+  /// The [audioInputs] the host has switched on, from 1 (version 7);
+  /// [AudShellAudioInputs] tells when they change.
+  final List<int> audioInputsOn;
 
   /// The presets of the plugin, in the order of its program list (version
   /// 2); empty for a plugin without.
@@ -327,6 +350,8 @@ final class AudShellWelcome extends AudShellMessage {
     if (mergesSources) 'mergesSources': true,
     if (hasRemoteInput) 'hasRemoteInput': true,
     if (editorStays) 'editorStays': true,
+    if (audioInputs > 0) 'audioInputs': audioInputs,
+    if (audioInputsOn.isNotEmpty) 'audioInputsOn': audioInputsOn,
   };
 }
 
@@ -795,6 +820,34 @@ final class AudShellMidiStatus extends AudShellMessage {
     'refused': refused,
     'late': late,
     'remoteLost': remoteLost,
+  };
+}
+
+// #############################################################################
+/// From the plugin: the audio inputs the host has switched on (version 7). It
+/// comes once behind the welcome of an instance with
+/// [AudShellWelcome.audioInputs] and then when they changed, ten times a second
+/// at most, to an editor whose hello says 7 or more.
+///
+/// An input that is off is silence. One that is on need not carry audio: a
+/// host may switch on all of them at once, and only the level of an input
+/// tells whether something is routed there.
+final class AudShellAudioInputs extends AudShellMessage {
+  /// Creates the message.
+  const AudShellAudioInputs(this.on, {super.instance});
+
+  /// A message from [toJson].
+  factory AudShellAudioInputs.fromJson(Map<String, Object?> json) =>
+      AudShellAudioInputs(_ints(json['on']), instance: _instance(json));
+
+  /// All inputs that are on, from 1, in their order.
+  final List<int> on;
+
+  @override
+  Map<String, Object?> toJson() => {
+    'type': 'audioInputs',
+    'instance': instance,
+    'on': on,
   };
 }
 

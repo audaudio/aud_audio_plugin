@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.9.0 - 2027-01-01
+
+### Added
+
+- Give a plugin up to sixteen stereo audio inputs
+- Tell an editor which audio inputs the host has switched on, with version 7 of the
+shell protocol
+
+### Changed
+
+- Load projects that were saved with fewer inputs; an older version with fewer
+inputs plays its own graph for a project saved with more and keeps the saved one
+- The audio inputs were not run on Windows yet
+
 ## 1.8.0 - 2027-01-01
 
 ### Changed

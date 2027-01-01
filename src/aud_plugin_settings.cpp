@@ -6,6 +6,7 @@
 
 #include "aud_plugin_settings.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <fstream>
@@ -71,23 +72,31 @@ bool schemaOf(const Json& object, const std::string& what, std::string* error) {
   return true;
 }
 
-// The audio inputs, and that the document has a bus for them.
+// The audio inputs, and that the document has buses for them: a document with
+// fewer than the plugin has is one for the first of them.
 bool readInputs(const Json& config, const Json& document, Settings* out,
                 std::string* error) {
   const Json* inputs = config.find("inputs");
   if (inputs != nullptr) {
-    if (!inputs->isInteger() || inputs->integer() < 0 || inputs->integer() > 1) {
-      return fail(error, "inputs is 0 or 1");
+    if (!inputs->isInteger() || inputs->integer() < 0 ||
+        inputs->integer() > kMaxAudioInputs) {
+      return fail(error, "inputs is 0 to " + std::to_string(kMaxAudioInputs));
     }
     out->inputs = static_cast<uint32_t>(inputs->integer());
   }
   const Json* channels = document.find("inputChannels");
-  const size_t buses =
-      channels != nullptr && channels->isArray() ? channels->array.size() : 0;
-  if (buses != out->inputs || (buses == 1 && channels->array[0].number != 2)) {
+  const std::vector<Json> none;
+  const std::vector<Json>& buses =
+      channels != nullptr && channels->isArray() ? channels->array : none;
+  const bool isStereo = std::all_of(
+      buses.begin(), buses.end(), [](const Json& bus) { return bus.number == 2; });
+  if (buses.size() > out->inputs || buses.empty() != (out->inputs == 0) ||
+      !isStereo) {
     return fail(error, "plugin.json has inputs " + std::to_string(out->inputs) +
                            ", the document needs inputChannels " +
-                           (out->inputs == 0 ? "[]" : "[2]"));
+                           (out->inputs == 0   ? "[]"
+                            : out->inputs == 1 ? "[2]"
+                                               : "[2] up to [2, 2, ...]"));
   }
   return true;
 }
