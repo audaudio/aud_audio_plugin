@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.8.0 - 2027-01-01
+
+### Changed
+
+- Give the default port names at least two digits
+
 ## 1.7.0 - 2027-01-01
 
 ### Changed
