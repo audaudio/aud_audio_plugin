@@ -7,9 +7,9 @@
 // The engine of a plugin: a graph with the build's node packages and its
 // headless host (plugin-002) with the threads the host demands.
 //
-// - The realtime thread calls pushParam(), pushRemote(), requestPreset(),
-//   render() and,
-//   rendering offline, waitForParams() and waitForPreset(), nothing else.
+// - The realtime thread calls pushParam(), pushRemote(), publishRemote(),
+//   requestPreset(), render() and, rendering offline, waitForParams() and
+//   waitForPreset(), nothing else.
 //   The caller keeps every call of it out of the destructor's way.
 // - One control thread per engine owns every [control] call of the graph
 //   and the host: loading the document, applying presets, parameters and
@@ -154,8 +154,8 @@ class EngineListener {
   virtual void periodPassed(int64_t nowNs) { (void)nowNs; }
 
   // ...........................................................................
-  // What arrived at the second MIDI input, as soon as the control thread wakes
-  // for it, oldest first.
+  // What arrived at the second MIDI input in whole blocks, as soon as the
+  // control thread wakes for it, by time.
   virtual void remoteMidi(const std::vector<RemoteEvent>& events) { (void)events; }
 };
 
@@ -267,10 +267,12 @@ class Engine {
   void pushParam(uint32_t id, float plain);
 
   // ...........................................................................
-  // [realtime] Hands a message of the second MIDI input to the control thread,
-  // which wakes and passes it on to the listeners at once; it never reaches
-  // the graph. A full ring counts it (remoteLost).
+  // [realtime] Hands a message of the second MIDI input to the control thread;
+  // it never reaches the graph. A full ring counts it (remoteLost).
+  // publishRemote(), behind the last message of a block and before render(),
+  // wakes the control thread, which passes them on to the listeners at once.
   void pushRemote(const RemoteEvent& event) AUD_PLUGIN_NONBLOCKING;
+  void publishRemote() AUD_PLUGIN_NONBLOCKING;
 
   // ...........................................................................
   // [any thread] The messages of the second input that found no room.

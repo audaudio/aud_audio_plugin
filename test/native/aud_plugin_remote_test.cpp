@@ -35,15 +35,30 @@ RemoteEvent note(uint8_t key, int64_t at) {
 
 int main() {
   group("the ring", [] {
-    test("hands the messages on in the order they came", [] {
+    test("hands the messages of whole blocks on by their time", [] {
       RemoteMidi remote;
-      remote.push(note(60, 10));
-      remote.push(note(61, 5));
+      // A host hands over the controllers of a block first.
+      remote.push(note(60, 1030));
+      remote.push(note(61, 1200));
+      remote.push(note(62, 1030));
+      remote.push(note(63, 1000));
       std::vector<RemoteEvent> events;
+      // Not a part of a block.
       remote.take(&events);
-      expectEqual(events.size(), size_t{2});
-      expectEqual(static_cast<int>(events[0].bytes[1]), 60);
-      expectEqual(events[1].at, int64_t{5});
+      expectEqual(events.empty(), true);
+      expectEqual(remote.publish(), true);
+      expectEqual(remote.publish(), false);
+      remote.push(note(64, 1300));
+      remote.take(&events);
+      std::vector<int> keys;
+      for (const RemoteEvent& event : events) keys.push_back(event.bytes[1]);
+      expectEqual(keys, std::vector<int>({63, 60, 62, 61}));
+      expectEqual(events[0].at, int64_t{1000});
+      // Behind those that are there already.
+      remote.publish();
+      remote.take(&events);
+      expectEqual(events.size(), size_t{5});
+      expectEqual(events[4].at, int64_t{1300});
       events.clear();
       remote.take(&events);
       expectEqual(events.empty(), true);
@@ -56,6 +71,7 @@ int main() {
       expectEqual(remote.push(note(60, 0)), false);
       expectEqual(remote.push(note(60, 0)), false);
       expectEqual(remote.lost(), uint64_t{2});
+      remote.publish();
       std::vector<RemoteEvent> events;
       remote.take(&events);
       expectEqual(events.size(), size_t{RemoteMidi::kCapacity});
@@ -69,8 +85,10 @@ int main() {
         for (int i = 0; i < 100000; ++i) {
           while (!remote.push(note(static_cast<uint8_t>(i % 128), i))) {
             ++refused;
+            remote.publish();
             std::this_thread::yield();
           }
+          if (i % 10 == 9) remote.publish();
         }
         done = true;
       });

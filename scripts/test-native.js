@@ -12,7 +12,10 @@
 //
 //   node scripts/test-native.js           every test
 //   node scripts/test-native.js engine    the tests whose file name holds it
-//   node scripts/test-native.js --tsan    with the ThreadSanitizer (macOS)
+//   node scripts/test-native.js --tsan [name]
+//                                         the same under ThreadSanitizer, which
+//                                         reports what two threads touch at once
+//                                         (macOS)
 
 'use strict';
 
@@ -41,17 +44,20 @@ const {
 
 if (windows) useVisualStudioLlvm();
 
-const args = process.argv.slice(2);
-const tsan = args.includes('--tsan');
-if (tsan && windows) throw new Error('--tsan runs on macOS only');
-const sanitizer = tsan ? ['-fsanitize=thread'] : [];
-
 const testDir = path.join(pluginRoot, 'test', 'native');
 const buildDir = path.join(pluginRoot, '.dart_tool', 'plugin-build', 'test');
 
+const tsan = process.argv.includes('--tsan');
+if (tsan && windows) throw new Error('ThreadSanitizer builds run on macOS only');
+
 const target = windows
   ? ['--target=x86_64-pc-windows-msvc', '-fms-runtime-lib=static']
-  : ['-arch', 'arm64', '-mmacosx-version-min=12.0'];
+  : [
+      '-arch',
+      'arm64',
+      '-mmacosx-version-min=12.0',
+      ...(tsan ? ['-fsanitize=thread'] : []),
+    ];
 const frameworks = windows ? [] : ['AppKit', 'CoreFoundation', 'Foundation'];
 const systemLibraries = windows ? ['user32', 'shell32', 'advapi32'] : [];
 
@@ -138,7 +144,7 @@ async function buildTest(test) {
   const packageSrc = packageSrcOf(path.join(pluginRoot, '.dart_tool', 'package_config.json'));
   const dirs = { graph: packageSrc('aud_audio_graph'), core: packageSrc('aud_audio_core') };
   const packageRecipes = recipesOf(test.packages ?? [], packageSrc);
-  const flags = [...coreFlags(options, dirs, target), ...sanitizer];
+  const flags = coreFlags(options, dirs, target);
   const headers = headersHash([
     dirs.graph,
     dirs.core,
@@ -189,7 +195,6 @@ async function buildTest(test) {
   if (!fs.existsSync(binary)) {
     run(compiler, [
       ...target,
-      ...sanitizer,
       '-o',
       binary,
       ...objects,
@@ -201,7 +206,7 @@ async function buildTest(test) {
 }
 
 async function main() {
-  const filter = args.find((arg) => !arg.startsWith('--')) ?? '';
+  const filter = process.argv.slice(2).find((arg) => !arg.startsWith('--')) ?? '';
   const selected = tests.filter((test) => test.file.includes(filter));
   if (selected.length === 0) {
     throw new Error(`No native test matches ${filter}`);

@@ -1,14 +1,31 @@
 # Changelog
 
-## Unreleased
-
-### Added
-
-- Add a ThreadSanitizer run of the native tests
+## 1.6.1 - 2026-12-31
 
 ### Changed
 
-- Describe the MIDI ports and the race tests in German
+- Let the test of the second input pass on Windows
+- Describe the test that a message wakes
+
+## 1.6.0 - 2026-12-30
+
+### Changed
+
+- Let an editor stay without a view
+- Reach an editor that stays and lose no end of a note
+- Play what is late before what plays at once
+
+## 1.5.0 - 2026-12-30
+
+### Changed
+
+- Let an editor play every input of a node ahead of time
+
+## 1.4.1 - 2026-12-30
+
+### Changed
+
+- Use placeholder names in the docs and tests
 
 ## 1.4.0 - 2026-12-30
 
@@ -76,7 +93,6 @@
 - Add the blog post of this change, in English and German
 
 - Bring the README to the README template, in English and German
-
 
 ## 0.1.0 - 2026-10-26
 

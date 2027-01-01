@@ -40,6 +40,7 @@ struct Player {
   std::vector<std::string> block(uint32_t frames) {
     std::vector<std::string> heard;
     midi.take(position, frames, [&](const EditorMidiMessage& m, uint32_t offset) {
+      if (heard.size() >= room) return false;
       char text[32];
       char port[8] = "";
       if (m.port > 0) std::snprintf(port, sizeof(port), " p%u", m.port);
@@ -47,6 +48,7 @@ struct Player {
                     static_cast<long long>(position + offset), m.status, m.data1,
                     m.hostOnly ? "h" : "", port);
       heard.push_back(text);
+      return true;
     });
     position += frames;
     return heard;
@@ -63,6 +65,8 @@ struct Player {
 
   EditorMidi midi;
   int64_t position = 0;
+  // The messages the host takes with one block.
+  size_t room = SIZE_MAX;
 };
 
 using Heard = std::vector<std::string>;
@@ -98,6 +102,14 @@ int main() {
       p.until(1024, 256);
       p.play({0x90, 60, 100}, 1000);
       expectEqual(p.block(256), Heard({"1024:90 60"}));
+    });
+    test("sounds behind what is late when it has no time", [] {
+      Player p;
+      p.block(1000);
+      p.play({0x90, 60, 100}, 500);
+      p.play({0x80, 60, 0});
+      p.play({0x90, 61, 100}, 1010);
+      expectEqual(p.block(64), Heard({"1000:90 60", "1000:80 60", "1010:90 61"}));
     });
     test("refuses a time too far ahead", [] {
       Player p;
@@ -293,6 +305,86 @@ int main() {
       expectEqual(p.block(64), Heard({"64:80 60h p2", "64:90 62h p2"}));
       p.midi.release();
       expectEqual(p.block(64), Heard({"128:80 62h p2"}));
+    });
+  });
+
+  group("a host whose list is full", [] {
+    test("gets the rest with the next blocks, in its order", [] {
+      Player p;
+      p.midi.prepare(2);
+      p.room = 2;
+      p.play({0x90, 60, 100, 0x80, 60, 0, 0x90, 61, 100});
+      p.play({0x90, 62, 100}, 10, false, 1);
+      p.play({0x90, 63, 100, 0x80, 63, 0}, 20, false, 1);
+      expectEqual(p.block(64), Heard({"0:90 60", "0:80 60"}));
+      expectEqual(p.block(64), Heard({"64:90 61", "64:90 62h p1"}));
+      expectEqual(p.block(64), Heard({"128:90 63h p1", "128:80 63h p1"}));
+      expectEqual(p.block(64), Heard());
+      // All places are free again.
+      for (uint32_t i = 0; i < p.midi.capacity(); ++i) {
+        expectEqual(p.play({0x80, 60, 0}, 5000, false, 1), true);
+      }
+      expectEqual(p.play({0x80, 60, 0}, 5000, false, 1), false);
+    });
+    test("gets the end of every note of an editor that goes", [] {
+      Player p;
+      p.midi.prepare(3);
+      p.play({0x90, 60, 100, 0x90, 61, 100, 0xB0, 64, 127}, std::nullopt, false, 1);
+      p.play({0x90, 62, 100}, std::nullopt, false, 3);
+      p.block(64);
+      p.play({0x90, 63, 100}, 5000, false, 3);
+      p.midi.release();
+      // The next editor plays already.
+      p.play({0x90, 70, 100}, std::nullopt, false, 2);
+      p.room = 1;
+      expectEqual(p.until(64 * 7, 64),
+                  Heard({"64:80 60h p1", "128:80 61h p1", "192:80 62h p3",
+                         "256:b0 64h p1", "320:90 70h p2"}));
+    });
+    test("gets a timed note before an end that is sent at once", [] {
+      Player p;
+      p.midi.prepare(1);
+      p.room = 1;
+      // The list is full when the second note is due.
+      p.play({0x90, 60, 100}, 10, false, 1);
+      p.play({0x90, 61, 100}, 20, false, 1);
+      expectEqual(p.block(64), Heard({"10:90 60h p1"}));
+      // The editor stops, without a time.
+      p.play({0x80, 60, 0, 0x80, 61, 0}, std::nullopt, false, 1);
+      expectEqual(p.until(64 * 5, 64),
+                  Heard({"64:90 61h p1", "128:80 60h p1", "192:80 61h p1"}));
+    });
+    test("gets a value at once before a later one that was due with it", [] {
+      Player p;
+      p.midi.prepare(1);
+      p.play({0xB0, 1, 6}, 74, false, 1);
+      p.block(64);
+      p.room = 0;
+      p.play({0xB0, 2, 5}, std::nullopt, false, 1);
+      expectEqual(p.block(64), Heard());
+      p.room = SIZE_MAX;
+      expectEqual(p.block(64), Heard({"128:b0 2h p1", "128:b0 1h p1"}));
+    });
+    test("gets what it refused before what was due behind it", [] {
+      Player p;
+      p.midi.prepare(1);
+      p.room = 1;
+      p.play({0x90, 60, 100, 0x90, 61, 100}, std::nullopt, false, 1);
+      p.play({0x90, 62, 100}, 10, false, 1);
+      expectEqual(p.block(64), Heard({"0:90 60h p1"}));
+      p.play({0x80, 62, 0}, std::nullopt, false, 1);
+      expectEqual(p.until(64 * 5, 64),
+                  Heard({"64:90 61h p1", "128:90 62h p1", "192:80 62h p1"}));
+    });
+    test("that takes nothing keeps nobody from playing later", [] {
+      Player p;
+      p.midi.prepare(1);
+      p.room = 0;
+      p.play({0x90, 60, 100}, std::nullopt, false, 1);
+      p.play({0x80, 60, 0}, 100, false, 1);
+      expectEqual(p.until(640, 64), Heard());
+      p.room = SIZE_MAX;
+      expectEqual(p.block(64), Heard({"640:90 60h p1", "640:80 60h p1"}));
     });
   });
 

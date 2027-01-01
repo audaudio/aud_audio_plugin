@@ -117,6 +117,26 @@ int main() {
     });
   });
 
+  group("the lifetime of the editor", [] {
+    test("is that of the view, or of the instance", [] {
+      const auto keeps = [](const std::string& keys) {
+        Settings settings;
+        std::string error;
+        const bool ok = parseSettings(R"({"schema": 1, "name": "x")" + keys + "}",
+                                      kDocument, kPresets, &settings, &error);
+        expectEqual(error.empty(), ok);
+        // A host has to process it while it is silent.
+        expectEqual(settings.playsSilently(), settings.keepsEditor);
+        return ok ? int(settings.keepsEditor) : -1;
+      };
+      expectEqual(keeps(""), 0);
+      expectEqual(keeps(R"(, "editorLifetime": "view")"), 0);
+      expectEqual(keeps(R"(, "editorLifetime": "instance")"), 1);
+      expectEqual(keeps(R"(, "editorLifetime": "forever")"), -1);
+      expectEqual(keeps(R"(, "editorLifetime": 1)"), -1);
+    });
+  });
+
   group("state", [] {
     test("carries the document of an edited graph in schema 2", [] {
       ShellState state;
@@ -189,6 +209,7 @@ int main() {
       expectEqual(parseSettings(config(""), kDocument, kPresets, &settings, &error), true);
       expectEqual(settings.midiPorts, 0u);
       expectEqual(settings.remoteInput, std::string());
+      expectEqual(settings.playsSilently(), false);
     });
     test("are counted and the remote input named by the configuration", [&] {
       Settings settings;
@@ -198,6 +219,12 @@ int main() {
                   true);
       expectEqual(settings.midiPorts, 64u);
       expectEqual(settings.remoteInput, std::string("Remote"));
+      expectEqual(settings.playsSilently(), true);
+      Settings remote;
+      expectEqual(parseSettings(config(R"(, "remoteInput": "Remote")"), kDocument,
+                                kPresets, &remote, &error),
+                  true);
+      expectEqual(remote.playsSilently(), true);
       Settings most;
       expectEqual(parseSettings(config(R"(, "midiPorts": 255)"), kDocument, kPresets,
                                 &most, &error),
