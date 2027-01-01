@@ -82,6 +82,9 @@ struct Settings {
   double editorHeight = 640;
   double editorMinWidth = 768;
   double editorMinHeight = 480;
+  // Whether an instance keeps its editor while it lives, without a view, or ends
+  // it with the view.
+  bool keepsEditor = false;
   // The audio inputs of the plugin, 0 or 1; with one the document has an input
   // bus of two channels.
   uint32_t inputs = 0;
@@ -100,6 +103,13 @@ struct Settings {
   // ...........................................................................
   // The index of the preset `id`, or -1.
   int32_t presetIndex(const std::string& id) const;
+
+  // ...........................................................................
+  // Whether an instance has something to do while nothing sounds: a host has to
+  // process it all the time then. An editor that stays may play at any time.
+  bool playsSilently() const {
+    return midiPorts > 0 || !remoteInput.empty() || keepsEditor;
+  }
 };
 
 // #############################################################################

@@ -13,7 +13,7 @@ format, e.g. its identity, to `plugin.json` and reads them itself.
 {
   "schema": 1,
   // The name of the plugin.
-  "name": "Audanika",
+  "name": "Example Synth",
   // The node packages compiled into the plugin and registered with its
   // graph, in this order (scripts/plugin-build.js has a recipe for each);
   // the graph's own nodes are always there.
@@ -37,8 +37,8 @@ format, e.g. its identity, to `plugin.json` and reads them itself.
   //                            %LOCALAPPDATA%\<vendor>\<name> on Windows.
   //                            Assets of the document may name it as well
   "content": [
-    "containing-app:Contents/Resources/content/sfz",
-    "app:com.audanika:Contents/Resources/content/sfz"
+    "containing-app:Contents/Resources/sounds",
+    "app:com.example.synth:Contents/Resources/sounds"
   ],
   // 1 for an audio input; the document then has "inputChannels": [2]. 0 by
   // default. A project saved before the plugin had one still loads. With the
@@ -52,7 +52,9 @@ format, e.g. its identity, to `plugin.json` and reads them itself.
   "midiPorts": 64,
   // The name of a second MIDI input, whose notes and controllers reach the
   // editor (AudShellRemoteMidi) and never the graph; none by default.
-  "remoteInput": "Audanika Remote",
+  // A host processes a plugin with it or with further outputs also while nothing
+  // sounds.
+  "remoteInput": "Example Remote",
   // The memory in MB an edit of the graph leaves free on iOS; 64 by default.
   "memoryReserveMB": 64,
   // The voice budget of aud_dsp_sampler for the process; 0 lifts it.
@@ -75,10 +77,15 @@ format, e.g. its identity, to `plugin.json` and reads them itself.
   ],
   // The editor the shell starts, as the shell finds it; null for the
   // host's generic view.
-  "editor": "Audanika Editor.app",
+  "editor": "Example Editor.app",
+  // How long the editor of an instance lives: "view", the default, ends it with
+  // the view; "instance" keeps it from the first view on, or from the moment an
+  // instance with a graph an editor made becomes active, until the instance ends.
+  // A host then processes the instance also while nothing sounds.
+  "editorLifetime": "view",
   // The app group of the app the plugin ships in, which a sandboxed editor
   // shares with the plugin, and whose container is `shared:`.
-  "appGroup": "TEAMID.com.audanika",
+  "appGroup": "TEAMID.com.example.synth",
   // The editor's size in points when a host opens it, and the smallest the
   // host may make it.
   "editorSize": { "width": 1024, "height": 640,
@@ -92,11 +99,11 @@ format, e.g. its identity, to `plugin.json` and reads them itself.
 {
   "schema": 1,
   // The preset a new instance plays.
-  "default": "AUD007871_Welcome_Combi",
+  "default": "warm_piano",
   "presets": [
     {
-      "id": "AUD007871_Welcome_Combi",
-      "name": "Welcome Combi",
+      "id": "warm_piano",
+      "name": "Warm Piano",
       // A node preset (aud_node_preset.schema.json of aud_audio_core) per
       // node the preset sets, applied with aud_host_apply_preset; every
       // preset names the same nodes, so that a change replaces all of a
@@ -131,7 +138,7 @@ last (`AudShellSettings`), so that a project never holds a path of the
 machine it was saved on.
 
 ```json
-{ "schema": 1, "preset": "AUD007871_Welcome_Combi",
+{ "schema": 1, "preset": "warm_piano",
   "params": { "123456": 0.2 }, "controls": { "slider": 0.5 },
   "editor": "{...}", "ports": ["Bass", "Drums", "Port 3"] }
 ```

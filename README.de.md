@@ -62,7 +62,7 @@ Es gibt aus:
 
 ```text
 70
-[AudShellHello({type: hello, instance: 0, token: abc, pid: 4711, version: 4})]
+[AudShellHello({type: hello, instance: 0, token: abc, pid: 4711, version: 6})]
 ```
 
 Ein Editor ändert den Graphen seiner Plugin-Instanz mit den Aufrufen, die eine App
@@ -74,9 +74,25 @@ final graph = await AudRemoteGraph.open(AudShellGraph.link(messages, send));
 ```
 
 - `AudShellTransport` nennt dem Editor Tempo, Beat und Sample-Position des
-  Graphen, solange seine Ansicht offen ist
+  Graphen, solange seine Ansicht offen ist, und die ganze Zeit einem Editor, der ohne
+  Ansicht bleibt
 - `AudShellMidi` spielt mit `at` an einer solchen Sample-Position und mit
   `hostOnly` nur am MIDI-Ausgang des Hosts
+- Ein Plugin kann bis zu 255 MIDI-Ausgänge hinter „MIDI Out“ haben, `midiPorts`
+  seiner Begrüßung: `AudShellPortNames` benennt sie, `AudShellMidi.port` spielt
+  einen, den nur der Host hört
+- `AudShellRemoteMidi` bringt, was an einem zweiten MIDI-Eingang des Plugins
+  ankam, jede Nachricht mit ihrer Sample-Position; der Graph bekommt nichts davon
+- `AudShellMidiStatus` zählt das MIDI, das keinen Platz fand oder zu spät kam
+- Mehrere Quellen eines Editors dürfen einen solchen Ausgang spielen, etwa ein
+  Arpeggiator und ein Keyboard: Mit `AudShellMidi.source`, 0 bis 63, geht ein Ton,
+  den mehr als eine von ihnen spielt, einmal hinaus, mit dem ersten Note-on und dem
+  letzten Note-off, jedes zu seiner Zeit. `AudShellPortRetrigger` sagt je Kanal, ob
+  ein Note-on dazwischen ihn neu anschlägt, wie es ohne die Nachricht geschieht. Für
+  einen Ausgang alles mit einer Quelle senden oder nichts, und nur, wenn
+  `mergesSources` der Begrüßung wahr ist
+- Mit `"editorLifetime": "instance"` in `plugin.json` bleibt der Editor ohne Ansicht
+  (`editorStays` der Begrüßung); er beantwortet `AudShellHide` mit `AudShellHidden`
 - `graph.sendMidi` spielt einen Knoten allein, ohne dass der Host oder ein anderer
   Knoten es hört: jeden seiner Event-Eingänge, an einer Sample-Position, unter einer
   Id, mit der `graph.cancel` es zurücknimmt; `graph.closeNotes` beendet, was an einem
@@ -87,13 +103,6 @@ final graph = await AudRemoteGraph.open(AudShellGraph.link(messages, send));
   enthält ihn, der Graph gilt seinetwegen nicht als geändert, und er geht mit der
   Verbindung des Editors, auch wenn das Fenster schließt, ohne dass der es erfährt
 - `AudShellSettings` fasst 4 MB; Plugins vor Version 4 behalten 256 KB
-- Mehrere Quellen eines Editors dürfen einen weiteren MIDI-Ausgang
-  (`AudShellMidi.port`) spielen, etwa ein Arpeggiator und ein Keyboard: Mit
-  `AudShellMidi.source`, 0 bis 63, geht ein Ton, den mehr als eine von ihnen spielt,
-  einmal hinaus, mit dem ersten Note-on und dem letzten Note-off, jedes zu seiner
-  Zeit. `AudShellPortRetrigger` sagt je Kanal, ob ein Note-on dazwischen ihn neu
-  anschlägt, wie es ohne die Nachricht geschieht. Für einen Ausgang alles mit einer
-  Quelle senden oder nichts, und nur, wenn `mergesSources` der Begrüßung wahr ist
 - `AudSharedFolder.path` gibt einer App den Ordner, den ihre Plugins unter
   `shared:<path>` finden
 
@@ -110,6 +119,13 @@ final graph = await AudRemoteGraph.open(AudShellGraph.link(messages, send));
 - Ein Graph, den ein Editor geändert hat, nimmt ein Preset ganz oder gar nicht. Er
   nimmt keines, wenn Knoten des Presets fehlen und andere da sind. Vorübergehende
   Knoten zählen dabei nicht, und kein Preset erreicht sie
+- Die Zahl der MIDI-Ausgänge steht in `plugin.json` fest; ein Editor fragt die
+  Begrüßung nach ihr, denn ein Plugin vor Version 5 des Protokolls würde eine
+  Nachricht für einen Ausgang in seinem Graphen spielen
+- 1.024 Nachrichten eines Editors warten auf ihre Zeit, oder 256 je weiterem
+  Ausgang; die Hälfte der Plätze ist für das Ende von Noten
+- Was in der Liste eines Hosts in einem Block keinen Platz hat, kommt mit dem
+  nächsten, in seiner Reihenfolge
 - Ein anderer Zustand des Projekts ersetzt den ganzen Graphen und mit ihm die
   vorübergehenden Knoten; der Zustand, der schon spielt, lässt sie stehen
 - Änderungen dürfen ein Graph-Dokument auf 12 MB bringen; unter iOS wird eine
@@ -136,6 +152,10 @@ final graph = await AudRemoteGraph.open(AudShellGraph.link(messages, send));
   Sample-Caches im Log (`aud_plugin_engine`); `plugin.json`, das
   Graph-Dokument, die Presets und der Zustand einer Instanz
   (`aud_plugin_settings`, siehe [doc/plugin-config.md](doc/plugin-config.md));
+  der Graph in den Händen eines Editors (`aud_plugin_graph`), das MIDI des Editors
+  mit seinen Zeiten und Ausgängen (`aud_plugin_editor_midi`), die Namen der
+  MIDI-Ausgänge (`aud_plugin_ports`) und was am zweiten MIDI-Eingang ankommt
+  (`aud_plugin_remote`);
   das MIDI eines Hosts als UMP-Events (`aud_plugin_midi`) und sein Transport
   als der des Graphen (`aud_plugin_transport`); die Orte des Contents rund um
   das Bundle eines Plugins und das Log des Systems (`aud_plugin_bundle`); die
@@ -174,7 +194,8 @@ dart test
 ```
 
 `test-native.js` baut und startet die nativen Unit-Tests von `test/native`
-auf macOS und Windows, einer davon linkt die Node-Pakete aller Rezepte;
+auf macOS und Windows, einer davon linkt die Node-Pakete aller Rezepte, und mit
+`--tsan` unter ThreadSanitizer auf macOS;
 `node --test` startet die von `scripts/plugin-build.js`, `dart test` die des
 Shell-Protokolls und die nativen. Ein Paket mit einem neuen Rezept wird auch
 Dev-Abhängigkeit, damit der native Test es findet.

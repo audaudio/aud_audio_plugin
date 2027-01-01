@@ -246,6 +246,7 @@ void main() {
     ),
     (const AudShellShow(instance: 2), {'type': 'show', 'instance': 2}),
     (const AudShellHide(instance: 2), {'type': 'hide', 'instance': 2}),
+    (const AudShellHidden(instance: 2), {'type': 'hidden', 'instance': 2}),
     (const AudShellRemove(instance: 2), {'type': 'remove', 'instance': 2}),
     (
       const AudShellWelcome(
@@ -258,6 +259,7 @@ void main() {
         midiPorts: 64,
         mergesSources: true,
         hasRemoteInput: true,
+        editorStays: true,
       ),
       {
         'type': 'welcome',
@@ -274,6 +276,7 @@ void main() {
         'midiPorts': 64,
         'mergesSources': true,
         'hasRemoteInput': true,
+        'editorStays': true,
       },
     ),
     (
@@ -443,7 +446,7 @@ void main() {
   });
 
   group('AudShellWelcome.fromJson(json) of a plugin before version 5', () {
-    test('names no ports and no remote input', () {
+    test('names no ports, no remote input and no editor that stays', () {
       final welcome = AudShellWelcome.fromJson({
         'type': 'welcome',
         'name': 'old',
@@ -456,6 +459,7 @@ void main() {
       expect(welcome.midiPorts, 0);
       expect(welcome.mergesSources, isFalse);
       expect(welcome.hasRemoteInput, isFalse);
+      expect(welcome.editorStays, isFalse);
     });
   });
 

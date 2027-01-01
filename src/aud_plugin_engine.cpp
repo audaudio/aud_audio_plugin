@@ -401,7 +401,11 @@ void Engine::pushParam(uint32_t id, float plain) {
 // .............................................................................
 void Engine::pushRemote(const RemoteEvent& event) AUD_PLUGIN_NONBLOCKING {
   remote_.push(event);
-  wake_.post();
+}
+
+// .............................................................................
+void Engine::publishRemote() AUD_PLUGIN_NONBLOCKING {
+  if (remote_.publish()) wake_.post();
 }
 
 // Hands what arrived at the second input to the listeners; without one it is
@@ -866,6 +870,8 @@ void Engine::loop() {
       if (stopping_ && tasks_.empty()) break;
       tasks.swap(tasks_);
     }
+    // First, as an editor waits for it: a task may take long.
+    takeRemote();
     for (const auto& task : tasks) task();
     if (!tasks.empty()) {
       std::lock_guard<std::mutex> lock(mutex_);
@@ -873,7 +879,6 @@ void Engine::loop() {
       done_.notify_all();
     }
     drainParams();
-    takeRemote();
     applyRequestedPreset();
     const int64_t now = aud_clock_now_ns();
     const bool period = now - lastNotificationsNs_ >= kNotificationPeriodNs;

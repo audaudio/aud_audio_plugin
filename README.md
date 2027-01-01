@@ -59,7 +59,7 @@ It prints:
 
 ```text
 70
-[AudShellHello({type: hello, instance: 0, token: abc, pid: 4711, version: 4})]
+[AudShellHello({type: hello, instance: 0, token: abc, pid: 4711, version: 6})]
 ```
 
 An editor changes the graph of its plugin instance with the calls an app uses on
@@ -70,7 +70,7 @@ final graph = await AudRemoteGraph.open(AudShellGraph.link(messages, send));
 ```
 
 - `AudShellTransport` tells the editor tempo, beat and sample position of the
-  graph while its view is open
+  graph while its view is open, and all the time to an editor that stays without one
 - `AudShellMidi` plays at such a sample position with `at`, and only at the
   host's MIDI output with `hostOnly`
 - `graph.sendMidi` plays one node alone, which neither the host nor another node
@@ -94,6 +94,9 @@ final graph = await AudRemoteGraph.open(AudShellGraph.link(messages, send));
   `AudShellPortRetrigger` says per channel whether a note on in between strikes it
   again, as it does without the message. Send everything for an output with a source,
   or nothing, and only when `mergesSources` of the welcome is true
+- With `"editorLifetime": "instance"` in `plugin.json` the editor stays without a view
+  (`editorStays` of the welcome, version 6); it answers `AudShellHide` with
+  `AudShellHidden`
 - `AudSharedFolder.path` gives an app the folder its plugins find at
   `shared:<path>`
 
@@ -110,6 +113,13 @@ final graph = await AudRemoteGraph.open(AudShellGraph.link(messages, send));
 - A graph an editor has changed takes a preset as a whole or not at all. It takes
   none when nodes of the preset are gone and others are there. Temporary nodes do not
   count, and no preset reaches them
+- The number of MIDI outputs is fixed by `plugin.json`; an editor asks the welcome
+  for it, as a plugin before version 5 of the protocol would play a message for an
+  output in its graph
+- 1,024 messages of an editor wait for their time, or 256 for each further output if
+  these are more; half of the places are for what ends a note
+- What the list of a host has no room for in a block comes with the next one, in its
+  order
 - Another state of the project replaces the whole graph, and the temporary nodes with
   it; the state that plays already leaves them
 - Edits may make a graph document 12 MB long; an edit that creates a node or
@@ -134,9 +144,10 @@ final graph = await AudRemoteGraph.open(AudShellGraph.link(messages, send));
   `plugin.json`, the graph document, the presets and the state of an instance
   (`aud_plugin_settings`, see [doc/plugin-config.md](doc/plugin-config.md));
   the graph in the hands of an editor, its adoption, node messages and the
-  transport (`aud_plugin_graph`); the editor's MIDI with its times,
-  its outputs and the rules for several sources at one of them
-  (`aud_plugin_editor_midi`);
+  transport (`aud_plugin_graph`); the editor's MIDI with its times, its outputs and
+  the rules for several sources at one of them (`aud_plugin_editor_midi`); the names
+  of the MIDI outputs (`aud_plugin_ports`) and what arrives at the second MIDI input
+  (`aud_plugin_remote`);
   a host's MIDI as UMP events (`aud_plugin_midi`) and its transport as the
   graph's (`aud_plugin_transport`); the content locations around a plugin's
   bundle and the system's log (`aud_plugin_bundle`); the node packages of a
@@ -174,7 +185,8 @@ dart test
 ```
 
 `test-native.js` builds and runs the native unit tests of `test/native` on
-macOS and Windows, one of which links the node packages of all recipes;
+macOS and Windows, one of which links the node packages of all recipes, and with
+`--tsan` under ThreadSanitizer on macOS;
 `node --test` runs those of `scripts/plugin-build.js`, `dart test` those of
 the shell protocol and the native ones. A package with a new recipe also
 becomes a dev dependency, so that the native test finds it.
