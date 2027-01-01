@@ -62,7 +62,7 @@ Es gibt aus:
 
 ```text
 70
-[AudShellHello({type: hello, instance: 0, token: abc, pid: 4711, version: 6})]
+[AudShellHello({type: hello, instance: 0, token: abc, pid: 4711, version: 7})]
 ```
 
 Ein Editor ändert den Graphen seiner Plugin-Instanz mit den Aufrufen, die eine App
@@ -93,6 +93,12 @@ final graph = await AudRemoteGraph.open(AudShellGraph.link(messages, send));
   `mergesSources` der Begrüßung wahr ist
 - Mit `"editorLifetime": "instance"` in `plugin.json` bleibt der Editor ohne Ansicht
   (`editorStays` der Begrüßung); er beantwortet `AudShellHide` mit `AudShellHidden`
+- Ein Plugin kann bis zu sechzehn Stereo-Eingänge haben (`inputs` in `plugin.json`),
+  die Eingangsbusse des Graphen: Ein Rekorder, den der Editor anlegt, nimmt acht von
+  ihnen in einer Aufnahme auf, alle vom selben Frame an. Ab Version 7 sagt die
+  Begrüßung, wie viele es sind und welche der Host eingeschaltet hat (`audioInputs`,
+  `audioInputsOn`), und `AudShellAudioInputs` meldet, wenn sich das ändert. Ein Eingang,
+  der aus ist, ist Stille; einer, der an ist, muss keinen Ton führen
 - `graph.sendMidi` spielt einen Knoten allein, ohne dass der Host oder ein anderer
   Knoten es hört: jeden seiner Event-Eingänge, an einer Sample-Position, unter einer
   Id, mit der `graph.cancel` es zurücknimmt; `graph.closeNotes` beendet, was an einem
@@ -119,6 +125,11 @@ final graph = await AudRemoteGraph.open(AudShellGraph.link(messages, send));
 - Ein Graph, den ein Editor geändert hat, nimmt ein Preset ganz oder gar nicht. Er
   nimmt keines, wenn Knoten des Presets fehlen und andere da sind. Vorübergehende
   Knoten zählen dabei nicht, und kein Preset erreicht sie
+- Die Zahl der Audio-Eingänge steht in `plugin.json` fest, denn ein Host zählt sie,
+  bevor er einen Zustand lädt, und ihre Namen gibt ihnen die Shell. Ein Projekt, das
+  mit weniger Eingängen gespeichert wurde, lädt, und seine Eingänge sind die ersten;
+  eine ältere Version des Plugins mit weniger Eingängen lehnt den Graphen eines neueren
+  Projekts ab, behält ihn und spielt ihren eigenen
 - Die Zahl der MIDI-Ausgänge steht in `plugin.json` fest; ein Editor fragt die
   Begrüßung nach ihr, denn ein Plugin vor Version 5 des Protokolls würde eine
   Nachricht für einen Ausgang in seinem Graphen spielen

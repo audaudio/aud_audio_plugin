@@ -40,9 +40,15 @@ format, e.g. its identity, to `plugin.json` and reads them itself.
     "containing-app:Contents/Resources/sounds",
     "app:com.example.synth:Contents/Resources/sounds"
   ],
-  // 1 for an audio input; the document then has "inputChannels": [2]. 0 by
-  // default. A project saved before the plugin had one still loads. With the
-  // package aud_audio_file an editor can record it.
+  // The stereo audio inputs, 0 to 16, 0 by default. They exist from the start of
+  // an instance, whatever its state: input n is the input bus n - 1 of the graph.
+  // With inputs the document names them from the first one on, each with two
+  // channels: "inputChannels": [2] at least. Those it leaves out are there, and
+  // nothing in it listens to them. So a project saved while the plugin had fewer
+  // inputs, or none, still loads, and its inputs are the first ones. An input the
+  // host has switched off, or brings nothing for, is silence; the editor hears
+  // which are on (AudShellWelcome.audioInputsOn, AudShellAudioInputs). With the
+  // package aud_audio_file an editor can record them, eight in one take.
   "inputs": 0,
   // The MIDI outputs behind the first one, "MIDI Out": 0 to 255, 0 by
   // default. They exist from the start of an instance, whatever its state,

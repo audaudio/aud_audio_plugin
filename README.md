@@ -59,7 +59,7 @@ It prints:
 
 ```text
 70
-[AudShellHello({type: hello, instance: 0, token: abc, pid: 4711, version: 6})]
+[AudShellHello({type: hello, instance: 0, token: abc, pid: 4711, version: 7})]
 ```
 
 An editor changes the graph of its plugin instance with the calls an app uses on
@@ -97,6 +97,12 @@ final graph = await AudRemoteGraph.open(AudShellGraph.link(messages, send));
 - With `"editorLifetime": "instance"` in `plugin.json` the editor stays without a view
   (`editorStays` of the welcome, version 6); it answers `AudShellHide` with
   `AudShellHidden`
+- A plugin may have up to sixteen stereo audio inputs (`inputs` of `plugin.json`),
+  which are the input buses of the graph: a recorder the editor adds takes eight of
+  them in one take, all from the same frame. From version 7 the welcome says how many
+  there are and which of them the host has switched on (`audioInputs`,
+  `audioInputsOn`), and `AudShellAudioInputs` tells when that changes. An input that
+  is off is silence; one that is on need not carry audio
 - `AudSharedFolder.path` gives an app the folder its plugins find at
   `shared:<path>`
 
@@ -113,6 +119,11 @@ final graph = await AudRemoteGraph.open(AudShellGraph.link(messages, send));
 - A graph an editor has changed takes a preset as a whole or not at all. It takes
   none when nodes of the preset are gone and others are there. Temporary nodes do not
   count, and no preset reaches them
+- The number of audio inputs is fixed by `plugin.json`, as a host counts them before it
+  loads a state, and their names are those the shell gives them. A project saved while
+  the plugin had fewer inputs loads, and its inputs are the first ones; an older
+  version of the plugin with fewer inputs refuses the graph of a newer project, keeps
+  it and plays its own
 - The number of MIDI outputs is fixed by `plugin.json`; an editor asks the welcome
   for it, as a plugin before version 5 of the protocol would play a message for an
   output in its graph

@@ -199,6 +199,10 @@ uint32_t nextFirstId() {
 // The notes a session keeps before it looks for those that are over.
 constexpr size_t kKept = 256;
 
+// How often the editor hears of a count of the MIDI, or of the audio inputs, at
+// most.
+constexpr int64_t kStatusPeriodNs = 100'000'000;
+
 // Whether an entry of a message is missing or a whole number in a range.
 bool fits(const Json* value, int64_t lowest, int64_t highest) {
   return value == nullptr || (value->isInteger() && value->integer() >= lowest &&
@@ -210,6 +214,15 @@ uint32_t numberOr(const Json* value, uint32_t fallback) {
 }
 
 }  // namespace
+
+// #############################################################################
+Json audioInputsOn(uint32_t on) {
+  Json list = Json::ofArray();
+  for (uint32_t b = 0; b < 32; ++b) {
+    if ((on >> b & 1) != 0) list.push(Json::ofNumber(b + 1));
+  }
+  return list;
+}
 
 // #############################################################################
 GraphSession::GraphSession(Engine& engine, Sender send)
@@ -307,8 +320,34 @@ void GraphSession::watchMidi(const EditorMidi* midi) {
 }
 
 // .............................................................................
+void GraphSession::watchInputs(const std::atomic<uint32_t>* on) {
+  engine_.post([this, on] {
+    inputsOn_ = on;
+    toldInputs_.reset();
+  });
+}
+
+// .............................................................................
 void GraphSession::periodPassed(int64_t nowNs) {
-  constexpr int64_t kStatusPeriodNs = 100'000'000;
+  tellInputs(nowNs);
+  tellMidiCounts(nowNs);
+}
+
+// Each with a time of its own: neither waits for the other.
+void GraphSession::tellInputs(int64_t nowNs) {
+  if (inputsOn_ == nullptr) return;
+  if (toldInputs_ && nowNs - toldInputsNs_ < kStatusPeriodNs) return;
+  const uint32_t on = inputsOn_->load(std::memory_order_relaxed);
+  if (toldInputs_ == on) return;
+  toldInputs_ = on;
+  toldInputsNs_ = nowNs;
+  Json message = Json::ofObject();
+  message.set("type", Json::ofString("audioInputs"));
+  message.set("on", audioInputsOn(on));
+  send_(std::move(message));
+}
+
+void GraphSession::tellMidiCounts(int64_t nowNs) {
   constexpr int64_t kLogPeriodNs = 1'000'000'000;
   if (midi_ == nullptr || nowNs - countedNs_ < kStatusPeriodNs) return;
   const MidiCounts counts{midi_->refused(), midi_->late(), engine_.remoteLost()};

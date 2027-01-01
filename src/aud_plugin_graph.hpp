@@ -48,14 +48,17 @@
 // a view, as long as it runs, and one of version 5 the
 // message `midiStatus` (AudShellMidiStatus) when a count of its MIDI changed,
 // and `remoteMidi` (AudShellRemoteMidi) with what arrived at the second MIDI
-// input.
+// input. One of version 7 hears with `audioInputs` (AudShellAudioInputs) which
+// audio inputs the host has switched on.
 
 #ifndef AUD_PLUGIN_GRAPH_HPP
 #define AUD_PLUGIN_GRAPH_HPP
 
+#include <atomic>
 #include <cstdint>
 #include <functional>
 #include <map>
+#include <optional>
 #include <set>
 #include <string>
 #include <tuple>
@@ -78,6 +81,16 @@ constexpr int64_t kGraphProtocolVersion = 4;
 // The first version with the MIDI ports of an instance: `midiStatus`,
 // `remoteMidi`, AudShellMidi.port and AudShellPortNames.
 constexpr int64_t kPortsProtocolVersion = 5;
+
+// #############################################################################
+// The first version with the audio inputs of an instance: `audioInputs`.
+constexpr int64_t kInputsProtocolVersion = 7;
+
+// #############################################################################
+// The audio inputs that are on, as the welcome and the message `audioInputs` list
+// them: the numbers from 1. Input n, from 1, is bit n - 1 of `on`.
+aud::Json audioInputsOn(uint32_t on);
+
 // #############################################################################
 // The conversation of one editor with the graph of one engine; see above.
 class GraphSession : public EngineListener {
@@ -121,6 +134,15 @@ class GraphSession : public EngineListener {
   void watchMidi(const EditorMidi* midi);
 
   // ...........................................................................
+  // [non-realtime] The audio inputs the host has switched on, a bit per input as
+  // audioInputsOn() reads them, which the shell writes on any thread. The session
+  // sends them as `audioInputs`: once at the start, so that a change behind the
+  // welcome is not lost, and then when they differ, ten times a second at most.
+  // Null for an editor whose hello names a version below 7, and for a plugin
+  // without inputs. `on` outlives the session.
+  void watchInputs(const std::atomic<uint32_t>* on);
+
+  // ...........................................................................
   // [control thread] What the engine tells.
   bool awaitsAdoption() const override;
   void graphAdopted(uint32_t revision) override;
@@ -145,6 +167,8 @@ class GraphSession : public EngineListener {
   void keepTemporary(const aud::Json& edits);
   void removeTemporary();
   void refuse(const aud::Json& message, int32_t code, const std::string& text);
+  void tellInputs(int64_t nowNs);
+  void tellMidiCounts(int64_t nowNs);
 
   Engine& engine_;
   Sender send_;
@@ -180,6 +204,10 @@ class GraphSession : public EngineListener {
   MidiCounts counted_;
   int64_t countedNs_ = 0;
   int64_t loggedNs_ = 0;
+  // The audio inputs that are on, those the editor heard of last, and when.
+  const std::atomic<uint32_t>* inputsOn_ = nullptr;
+  std::optional<uint32_t> toldInputs_;
+  int64_t toldInputsNs_ = 0;
 };
 
 }  // namespace aud_plugin

@@ -100,8 +100,11 @@ struct EngineParam {
 // #############################################################################
 // What one render call hands the engine.
 struct EngineBlock {
-  // The stereo input; null for silence, or for a plugin without an input.
+  // The stereo inputs, two channels each: input b, from 0, has inputs[2 * b] and
+  // inputs[2 * b + 1]. A null channel is silence, and so is every input from
+  // numInputs on; null for silence at all of them, or for a plugin without any.
   const float* const* inputs = nullptr;
+  uint32_t numInputs = 1;
   float* const* outputs = nullptr;
   uint32_t channels = 0;
   uint32_t frames = 0;
@@ -204,8 +207,9 @@ class Engine {
   // ...........................................................................
   // [non-realtime] Creates the graph with the build's node packages and the
   // host, whose assets resolve against `baseDirectory`, and loads
-  // `document`, which has `inputs` stereo input buses; false with `error` on
-  // a failure.
+  // `document`. The graph has `inputs` stereo input buses, kMaxAudioInputs at
+  // most, of which the document names the first ones; false with `error` on a
+  // failure.
   bool open(const std::string& document, const std::string& baseDirectory,
             double sampleRate, uint32_t maxFrames, std::string* error,
             uint32_t inputs = 0);
@@ -410,6 +414,7 @@ class Engine {
   void applyRequestedPreset();
   void dropRequestedPreset();
   bool restoreOnControl(const std::string& document, std::string* error);
+  std::string comparable(const std::string& document) const;
   bool applyOnControl(const ShellPreset& preset, std::string* error);
   bool takesPreset(const ShellPreset& preset, std::string* error);
   bool hasNode(const std::string& id) const;
@@ -440,6 +445,9 @@ class Engine {
   std::vector<EngineParam> params_;
   uint32_t rampFrames_ = 0;
   uint32_t inputs_ = 0;
+  // What an input gets that the host brings nothing for; as long as a block may
+  // be (written by open() and prepare(), while nothing renders).
+  std::vector<float> silence_;
   std::string sharedFolder_;
   // What resolveAsset() found last.
   std::string sharedAsset_;

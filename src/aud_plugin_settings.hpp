@@ -55,6 +55,11 @@ struct ShellPreset {
 constexpr uint32_t kMaxMidiPorts = 255;
 
 // #############################################################################
+// The most audio inputs: as many input buses as aud_host_inspect reads of a
+// document.
+constexpr uint32_t kMaxAudioInputs = 16;
+
+// #############################################################################
 // The configuration, the document and the presets.
 struct Settings {
   std::string name;
@@ -85,8 +90,9 @@ struct Settings {
   // Whether an instance keeps its editor while it lives, without a view, or ends
   // it with the view.
   bool keepsEditor = false;
-  // The audio inputs of the plugin, 0 or 1; with one the document has an input
-  // bus of two channels.
+  // The audio inputs of the plugin, 0 to kMaxAudioInputs, each of two channels:
+  // the input buses of its graph. With inputs the document names the first one at
+  // least; those it does not name nothing in it listens to.
   uint32_t inputs = 0;
   // The MIDI outputs behind the first one, 0 to kMaxMidiPorts; they exist from
   // the start of an instance, and an editor names them.

@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- Give a plugin up to sixteen stereo audio inputs
+
 ## 1.8.0 - 2027-01-01
 
 ### Changed
@@ -105,6 +111,7 @@
 - Add the blog post of this change, in English and German
 
 - Bring the README to the README template, in English and German
+
 
 ## 0.1.0 - 2026-10-26
 

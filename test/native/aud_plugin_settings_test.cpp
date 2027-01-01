@@ -95,25 +95,38 @@ int main() {
   });
 
   group("inputs", [] {
-    test("need a bus of the document", [] {
-      const auto reads = [](const char* inputs, const char* channels) {
-        const std::string config =
-            std::string(R"({"schema": 1, "name": "x", "inputs": )") + inputs + "}";
-        const std::string document =
-            std::string(R"({"schema": 1, "inputChannels": )") + channels + "}";
-        Settings settings;
-        std::string error;
-        const bool ok = parseSettings(config, document, kPresets, &settings, &error);
-        expectEqual(error.empty(), ok);
-        return ok ? int(settings.inputs) : -1;
-      };
+    const auto reads = [](const char* inputs, const char* channels) {
+      const std::string config =
+          std::string(R"({"schema": 1, "name": "x", "inputs": )") + inputs + "}";
+      const std::string document =
+          std::string(R"({"schema": 1, "inputChannels": )") + channels + "}";
+      Settings settings;
+      std::string error;
+      const bool ok = parseSettings(config, document, kPresets, &settings, &error);
+      expectEqual(error.empty(), ok);
+      return ok ? int(settings.inputs) : -1;
+    };
+    test("need a bus of the document", [&] {
       expectEqual(reads("0", "[]"), 0);
       expectEqual(reads("1", "[2]"), 1);
       expectEqual(reads("0", "[2]"), -1);
       expectEqual(reads("1", "[]"), -1);
       expectEqual(reads("1", "[1]"), -1);
-      expectEqual(reads("2", "[2, 2]"), -1);
       expectEqual(reads("true", "[2]"), -1);
+      expectEqual(reads("-1", "[2]"), -1);
+      expectEqual(reads("1.5", "[2]"), -1);
+    });
+    test("are sixteen at most, of which the document names the first", [&] {
+      expectEqual(reads("2", "[2, 2]"), 2);
+      expectEqual(reads("16", "[2]"), 16);
+      expectEqual(reads("16", "[2, 2, 2]"), 16);
+      expectEqual(reads("16", "[2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2]"), 16);
+      expectEqual(reads("17", "[2]"), -1);
+      // None, more than there are, and one that is no stereo input.
+      expectEqual(reads("16", "[]"), -1);
+      expectEqual(reads("2", "[2, 2, 2]"), -1);
+      expectEqual(reads("3", "[2, 1]"), -1);
+      expectEqual(reads("3", "[2, \"2\"]"), -1);
     });
   });
 
