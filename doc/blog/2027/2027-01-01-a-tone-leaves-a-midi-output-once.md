@@ -45,6 +45,10 @@ found in the LICENSE file in the root of this package.
   follows per output. So when the editor goes, what left an output ends there,
   once
 - The next editor finds nothing held and every channel striking again
+- A host may refuse a message when its list is full, and gets it again with the
+  next block. The rules count a message only once all that leaves for it was
+  taken. Of a tone struck again the note off may leave with one block and the note
+  on with the next; neither is sent twice
 
 ## Dependency updates
 
@@ -54,7 +58,9 @@ found in the LICENSE file in the root of this package.
 ## Result
 
 - Seven new tests play outputs from several sources, at once and with times, in
-  blocks of 64 and 1,000 frames, also under the thread and the address sanitizer
+  blocks of 64 and 1,000 frames, also under the thread sanitizer
+- Four more refuse messages: a host without room gets the same notes in the same
+  order as one with room, over 20,000 random messages of four sources
 
 ## Open Points
 

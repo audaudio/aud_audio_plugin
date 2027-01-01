@@ -586,7 +586,7 @@ int main() {
         hear(wide, expected);
         hear(narrow, heard);
         // The queue has to hold what the host left.
-        if (i % 500 == 499) {
+        if (i % 100 == 99) {
           narrow.room = SIZE_MAX;
           hear(narrow, heard);
           expectEqual(heard, expected);

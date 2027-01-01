@@ -46,6 +46,11 @@ found in the LICENSE file in the root of this package.
   Kern je Ausgang verfolgt. Geht der Editor, endet dort, was einen Ausgang
   verlassen hat, einmal
 - Der nächste Editor findet nichts gehalten und jeden Kanal neu anschlagend
+- Ein Host darf eine Nachricht ablehnen, wenn seine Liste voll ist, und bekommt
+  sie mit dem nächsten Block wieder. Die Regeln zählen eine Nachricht erst, wenn
+  alles angenommen ist, was für sie hinausgeht. Wird ein Ton neu angeschlagen,
+  kann das Note-off mit einem Block hinausgehen und das Note-on mit dem nächsten;
+  keines wird zweimal gesendet
 
 ## Aktualisierte Abhängigkeiten
 
@@ -55,8 +60,10 @@ found in the LICENSE file in the root of this package.
 ## Ergebnis
 
 - Sieben neue Tests spielen Ausgänge aus mehreren Quellen, sofort und mit
-  Zeiten, in Blöcken von 64 und 1.000 Frames, auch unter dem Thread- und dem
-  Adress-Sanitizer
+  Zeiten, in Blöcken von 64 und 1.000 Frames, auch unter dem Thread-Sanitizer
+- Vier weitere lehnen Nachrichten ab: Ein Host ohne Platz bekommt dieselben Noten
+  in derselben Reihenfolge wie einer mit Platz, über 20.000 zufällige Nachrichten
+  von vier Quellen
 
 ## Offene Punkte
 
