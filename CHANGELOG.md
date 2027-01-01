@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- Describe the MIDI ports in German
+
 ## 1.6.1 - 2026-12-31
 
 ### Changed
