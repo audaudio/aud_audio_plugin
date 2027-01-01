@@ -84,6 +84,13 @@ final graph = await AudRemoteGraph.open(AudShellGraph.link(messages, send));
 - `AudShellRemoteMidi` bringt, was an einem zweiten MIDI-Eingang des Plugins
   ankam, jede Nachricht mit ihrer Sample-Position; der Graph bekommt nichts davon
 - `AudShellMidiStatus` zählt das MIDI, das keinen Platz fand oder zu spät kam
+- Mehrere Quellen eines Editors dürfen einen solchen Ausgang spielen, etwa ein
+  Arpeggiator und ein Keyboard: Mit `AudShellMidi.source`, 0 bis 63, geht ein Ton,
+  den mehr als eine von ihnen spielt, einmal hinaus, mit dem ersten Note-on und dem
+  letzten Note-off, jedes zu seiner Zeit. `AudShellPortRetrigger` sagt je Kanal, ob
+  ein Note-on dazwischen ihn neu anschlägt, wie es ohne die Nachricht geschieht. Für
+  einen Ausgang alles mit einer Quelle senden oder nichts, und nur, wenn
+  `mergesSources` der Begrüßung wahr ist
 - Mit `"editorLifetime": "instance"` in `plugin.json` bleibt der Editor ohne Ansicht
   (`editorStays` der Begrüßung); er beantwortet `AudShellHide` mit `AudShellHidden`
 - `graph.sendMidi` spielt einen Knoten allein, ohne dass der Host oder ein anderer

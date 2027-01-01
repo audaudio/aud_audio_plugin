@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.7.0 - 2027-01-01
+
+### Changed
+
+- Merge what several sources play at a MIDI output
+
 ## 1.6.1 - 2026-12-31
 
 ### Changed

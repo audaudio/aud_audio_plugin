@@ -257,6 +257,7 @@ void main() {
         height: 640,
         scale: 1,
         midiPorts: 64,
+        mergesSources: true,
         hasRemoteInput: true,
         editorStays: true,
       ),
@@ -273,6 +274,7 @@ void main() {
         'preset': -1,
         'settings': '',
         'midiPorts': 64,
+        'mergesSources': true,
         'hasRemoteInput': true,
         'editorStays': true,
       },
@@ -286,6 +288,20 @@ void main() {
         'at': 96,
         'port': 12,
       },
+    ),
+    (
+      const AudShellMidi([0x90, 60, 100], port: 3, source: 63),
+      {
+        'type': 'midi',
+        'instance': 0,
+        'bytes': [0x90, 60, 100],
+        'port': 3,
+        'source': 63,
+      },
+    ),
+    (
+      const AudShellPortRetrigger(3, 0x7FFF, instance: 1),
+      {'type': 'portRetrigger', 'instance': 1, 'port': 3, 'channels': 0x7FFF},
     ),
     (
       const AudShellPortNames(['Bass', 'Drums'], instance: 3),
@@ -441,6 +457,7 @@ void main() {
         'version': 4,
       });
       expect(welcome.midiPorts, 0);
+      expect(welcome.mergesSources, isFalse);
       expect(welcome.hasRemoteInput, isFalse);
       expect(welcome.editorStays, isFalse);
     });
