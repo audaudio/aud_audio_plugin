@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- Give the default port names at least two digits
+
+Name the MIDI outputs &quot;Port 01&quot; to &quot;Port 64&quot;, with more than 99 of them &quot;Port 001&quot; and so on
+Write an output with its default name as an empty text into the state
+Describe the names and the state in a post
+
 ## 1.7.0 - 2027-01-01
 
 ### Changed
@@ -99,6 +109,7 @@
 - Add the blog post of this change, in English and German
 
 - Bring the README to the README template, in English and German
+
 
 ## 0.1.0 - 2026-10-26
 

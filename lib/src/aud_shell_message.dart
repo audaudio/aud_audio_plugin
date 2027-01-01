@@ -679,7 +679,7 @@ final class AudShellPortRetrigger extends AudShellMessage {
 // #############################################################################
 /// The editor names the MIDI outputs of the instance (version 5): all
 /// [AudShellWelcome.midiPorts] of them, the first is output 1. The plugin
-/// refuses a list of another length. An empty name is "Port 12"; a name is cut
+/// refuses a list of another length. An empty name is "Port 01"; a name is cut
 /// to 127 code units of UTF-16. The host learns the names once per change, and
 /// the plugin keeps them in its state.
 final class AudShellPortNames extends AudShellMessage {

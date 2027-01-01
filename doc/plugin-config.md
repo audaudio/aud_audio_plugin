@@ -47,8 +47,9 @@ format, e.g. its identity, to `plugin.json` and reads them itself.
   // The MIDI outputs behind the first one, "MIDI Out": 0 to 255, 0 by
   // default. They exist from the start of an instance, whatever its state,
   // as a host counts them once; the editor names them (AudShellPortNames),
-  // until then they are "Port 1" to "Port 64". A message of the editor names
-  // one by AudShellMidi.port.
+  // until then they are "Port 01" to "Port 64", with more than 99 outputs
+  // "Port 001" and so on. A message of the editor names one by
+  // AudShellMidi.port.
   "midiPorts": 64,
   // The name of a second MIDI input, whose notes and controllers reach the
   // editor (AudShellRemoteMidi) and never the graph; none by default.
@@ -140,10 +141,11 @@ machine it was saved on.
 ```json
 { "schema": 1, "preset": "warm_piano",
   "params": { "123456": 0.2 }, "controls": { "slider": 0.5 },
-  "editor": "{...}", "ports": ["Bass", "Drums", "Port 3"] }
+  "editor": "{...}", "ports": ["Bass", "Drums", ""] }
 ```
 
 `ports` holds the names of the MIDI outputs behind the first one, once an
 editor gave one that is not its default; an instance nobody named writes no
-`ports`, as before. A list of another length than the outputs is taken as
-far as it goes.
+`ports`, as before. An output with its default name is an empty text there and
+gets the default of the plugin that loads the state. A list of another length
+than the outputs is taken as far as it goes.

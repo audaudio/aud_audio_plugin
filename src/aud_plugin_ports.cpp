@@ -65,15 +65,24 @@ bool Ports::restore(const std::vector<std::string>& names) {
 }
 
 std::vector<std::string> Ports::saved() const {
-  std::lock_guard<std::mutex> lock(mutex_);
+  std::vector<std::string> all = names();
+  bool isNamed = false;
   for (uint32_t port = 1; port <= count_; ++port) {
-    if (names_[port - 1] != defaultName(port)) return names_;
+    std::string& name = all[port - 1];
+    if (name == defaultName(port)) {
+      name.clear();
+    } else {
+      isNamed = true;
+    }
   }
-  return {};
+  return isNamed ? all : std::vector<std::string>();
 }
 
-std::string Ports::defaultName(uint32_t port) {
-  return "Port " + std::to_string(port);
+std::string Ports::defaultName(uint32_t port) const {
+  const std::string number = std::to_string(port);
+  const size_t digits = std::max<size_t>(2, std::to_string(count_).size());
+  const size_t zeros = digits - std::min(digits, number.size());
+  return "Port " + std::string(zeros, '0') + number;
 }
 
 std::string Ports::clip(const std::string& name) {

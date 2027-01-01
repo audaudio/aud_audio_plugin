@@ -6,6 +6,8 @@
 
 // The names of the MIDI outputs of an instance.
 
+#include <algorithm>
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -19,14 +21,34 @@ using aud_plugin_test::test;
 
 int main() {
   group("the names of the outputs", [] {
-    test("are Port 1 to Port N until an editor names them", [] {
+    test("are Port 01 to Port N until an editor names them", [] {
       const Ports ports(3);
       expectEqual(ports.count(), 3u);
-      expectEqual(ports.name(1), std::string("Port 1"));
-      expectEqual(ports.name(3), std::string("Port 3"));
+      expectEqual(ports.name(1), std::string("Port 01"));
+      expectEqual(ports.name(3), std::string("Port 03"));
       expectEqual(ports.name(0), std::string());
       expectEqual(ports.name(4), std::string());
       expectEqual(ports.saved().empty(), true);
+    });
+
+    test("have as many digits as the number of outputs, at least two", [] {
+      expectEqual(Ports(9).name(9), std::string("Port 09"));
+      expectEqual(Ports(64).name(9), std::string("Port 09"));
+      expectEqual(Ports(64).name(64), std::string("Port 64"));
+      expectEqual(Ports(99).name(1), std::string("Port 01"));
+      expectEqual(Ports(99).name(99), std::string("Port 99"));
+      expectEqual(Ports(100).name(1), std::string("Port 001"));
+      expectEqual(Ports(100).name(99), std::string("Port 099"));
+      expectEqual(Ports(100).name(100), std::string("Port 100"));
+      expectEqual(Ports(255).name(10), std::string("Port 010"));
+      expectEqual(Ports(255).name(255), std::string("Port 255"));
+    });
+
+    test("are in the order of the outputs when a host sorts them", [] {
+      for (const uint32_t count : {9u, 64u, 99u, 100u, 255u}) {
+        const std::vector<std::string> names = Ports(count).names();
+        expectEqual(std::is_sorted(names.begin(), names.end()), true);
+      }
     });
 
     test("are set all at once and say whether one changed", [] {
@@ -48,15 +70,15 @@ int main() {
       expectEqual(ports.set({"Bass"}, &changed, &error), false);
       expectEqual(changed, false);
       expectEqual(error, std::string("portNames has 1 names for 2 outputs"));
-      expectEqual(ports.name(1), std::string("Port 1"));
+      expectEqual(ports.name(1), std::string("Port 01"));
     });
 
     test("turn an empty name into the default", [] {
       Ports ports(2);
       bool changed = false;
       ports.set({"", "Keys"}, &changed, nullptr);
-      expectEqual(ports.name(1), std::string("Port 1"));
-      ports.set({"Port 1", "Port 2"}, &changed, nullptr);
+      expectEqual(ports.name(1), std::string("Port 01"));
+      ports.set({"Port 01", "Port 02"}, &changed, nullptr);
       expectEqual(changed, true);
       expectEqual(ports.saved().empty(), true);
     });
@@ -82,12 +104,34 @@ int main() {
       Ports ports(3);
       expectEqual(ports.restore({"Bass"}), true);
       expectEqual(ports.name(1), std::string("Bass"));
-      expectEqual(ports.name(2), std::string("Port 2"));
+      expectEqual(ports.name(2), std::string("Port 02"));
       expectEqual(ports.restore({"A", "B", "C", "D"}), true);
       expectEqual(ports.name(3), std::string("C"));
       expectEqual(ports.restore({}), true);
       expectEqual(ports.saved().empty(), true);
       expectEqual(ports.restore({}), false);
+    });
+
+    test("that are defaults are empty in a state", [] {
+      Ports ports(3);
+      ports.set({"Bass", "", "Port 03"}, nullptr, nullptr);
+      expectEqual(ports.saved(), std::vector<std::string>({"Bass", "", ""}));
+      Ports back(3);
+      expectEqual(back.restore(ports.saved()), true);
+      expectEqual(back.names(), ports.names());
+      // An instance with more outputs gives them its own defaults.
+      Ports more(100);
+      more.restore(ports.saved());
+      expectEqual(more.name(1), std::string("Bass"));
+      expectEqual(more.name(2), std::string("Port 002"));
+    });
+
+    test("of a state that holds them stay as they are", [] {
+      Ports ports(3);
+      expectEqual(ports.restore({"Bass", "Port 2", "Port 3"}), true);
+      expectEqual(ports.name(2), std::string("Port 2"));
+      expectEqual(ports.saved(),
+                  std::vector<std::string>({"Bass", "Port 2", "Port 3"}));
     });
 
     test("of an instance without outputs are none", [] {

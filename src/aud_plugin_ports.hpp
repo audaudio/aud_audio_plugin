@@ -8,7 +8,7 @@
 // to output N, as the configuration counts them (Settings::midiPorts). An
 // editor names them, a state keeps them. A name is UTF-8, cut to what a host
 // takes, 127 code units of UTF-16, at a character; one that is empty or was
-// never set is "Port 12".
+// never set is "Port 01" (defaultName).
 
 #ifndef AUD_PLUGIN_PORTS_HPP
 #define AUD_PLUGIN_PORTS_HPP
@@ -57,13 +57,16 @@ class Ports {
   bool restore(const std::vector<std::string>& names);
 
   // ...........................................................................
-  // The names for a state: empty while every name is its default, so an
-  // instance nobody named writes what it wrote before.
+  // The names for a state: none while every name is its default, so an
+  // instance nobody named writes no list. In a list, an output with its
+  // default name is an empty text: a state never holds a default name, and
+  // restore() gives the one of then.
   std::vector<std::string> saved() const;
 
   // ...........................................................................
-  // "Port 12".
-  static std::string defaultName(uint32_t port);
+  // "Port 01": the number has as many digits as count(), at least two, so
+  // that a host which sorts the names keeps the order of the outputs.
+  std::string defaultName(uint32_t port) const;
 
   // ...........................................................................
   // `name` cut to kMaxUtf16 code units of UTF-16 at a character; a byte that
